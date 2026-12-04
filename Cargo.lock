@@ -2265,7 +2265,7 @@ dependencies = [
 
 [[package]]
 name = "srr-launcher"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "cab",
  "iced-x86",
