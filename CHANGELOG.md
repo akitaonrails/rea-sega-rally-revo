@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- Updated bundled Linux DXVK (`x32/d3d9.dll`) from `v3.1.1` to `v3.2` ([#10](https://github.com/akitaonrails/rea-sega-rally-revo/issues/10)).
+
 ## v0.6.3 - 2026-11-26
 
 ### Added

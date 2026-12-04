@@ -815,10 +815,12 @@ mod tests {
         // The caves stay apart from each other and from the pacer's.
         let pacer = (0x0068_5030u32, 0x0068_5110u32);
         assert!(SSE1.window_cave >= pacer.1);
-        assert!(SSE1.window_cave + WINDOW_CAVE_LEN as u32 <= SSE1.key_cave);
-        assert!(SSE1.key_cave + KEY_CAVE_LEN as u32 <= 0x0068_6000);
-        assert!(MAIN.window_cave + WINDOW_CAVE_LEN as u32 <= MAIN.key_cave);
-        assert!(MAIN.key_cave + KEY_CAVE_LEN as u32 <= 0x0068_3000);
+        const {
+            assert!(SSE1.window_cave + WINDOW_CAVE_LEN as u32 <= SSE1.key_cave);
+            assert!(SSE1.key_cave + KEY_CAVE_LEN as u32 <= 0x0068_6000);
+            assert!(MAIN.window_cave + WINDOW_CAVE_LEN as u32 <= MAIN.key_cave);
+            assert!(MAIN.key_cave + KEY_CAVE_LEN as u32 <= 0x0068_3000);
+        }
         assert_eq!(key_table_offset(SSE1_CLEAN), Some(0x28_5310));
         assert_eq!(key_table_offset(MAIN_NODVD), Some(0x28_2840));
         assert_eq!(key_table_offset(SSE1_PACER), None);
@@ -872,8 +874,10 @@ mod tests {
         assert_eq!(&cave[at + 8..at + 13], &[0x68, 0xCC, 0xBD, 0x6C, 0x00]);
         assert_eq!(target(&cave[at + 13..], end + 13), 0x0059_53D2);
         // Between the pacer's cave and the window cave.
-        assert!(TIMER_CAVE >= 0x0068_5110);
-        assert!(TIMER_CAVE + TIMER_CAVE_LEN as u32 <= SSE1.window_cave);
+        const {
+            assert!(TIMER_CAVE >= 0x0068_5110);
+            assert!(TIMER_CAVE + TIMER_CAVE_LEN as u32 <= SSE1.window_cave);
+        }
         assert!(ALL.contains(&&TIMER));
     }
 
@@ -927,8 +931,10 @@ mod tests {
                 .any(|w| w == [0xC7, 0x41, 0x70, 1, 0, 0, 0])
         );
         // After the timer cave, before the window cave.
-        assert!(VIDEO_CAVE >= TIMER_CAVE + TIMER_CAVE_LEN as u32);
-        assert!(VIDEO_CAVE + VIDEO_CAVE_LEN as u32 <= SSE1.window_cave);
+        const {
+            assert!(VIDEO_CAVE >= TIMER_CAVE + TIMER_CAVE_LEN as u32);
+            assert!(VIDEO_CAVE + VIDEO_CAVE_LEN as u32 <= SSE1.window_cave);
+        }
         assert!(ALL.contains(&&VIDEO));
     }
 
