@@ -229,6 +229,71 @@ NoDVD `SEGA Rally.exe` is not patched (owner decision of 2026-11-09
 covers borderless and keys only): a player launching it still needs one
 button press.
 
+## Scene dimming on Tropical, native Windows (issue #8, 2026-12-06; open)
+
+Report (Windows 11, RTX 2070 Super, launcher 0.6.2 and 0.6.3, clean
+`SEGA Rally_SSE1.exe` with `patches pacer + timer + video`): on the first
+Tropical courses the whole 3D scene darkens abruptly in places and comes
+back. What the player established:
+
+- A Windows screenshot taken while dim is dim too, so it is in the frames
+  the game renders (not the monitor's dynamic contrast or Windows HDR,
+  which was off).
+- The 2D HUD stays at full brightness; only the 3D scene darkens.
+- It happens in Time Attack as well as Championship, with every shader
+  quality and with MSAA on or off.
+- NVIDIA's "Max Frame Rate = 60" "seems to have helped" (not "fixed").
+  The refresh rate of the screen and the frame rate the game ran at
+  were not reported.
+
+Community fixes first (2026-12-06): PCGamingWiki (blocked to automated
+fetches today; the page notes already recorded above mention only the
+62.5 fps cap and frame pacing), the Steam app 4790 discussions and a web
+search turned up no report of this dimming, on any frame rate. No
+community fix exists for it.
+
+What the clean `SEGA Rally_SSE1.exe` shows (read statically with Rizin,
+nothing run):
+
+- There is no eye-adaptation / auto-exposure code to be found: no
+  luminance, exposure or adaptation strings, constants or shaders. The
+  post-process pipeline is a bloom (`T_Brightpass`,
+  `T_BrightPassOldStyle`, `gfBrightpassOldStyleCutoff`, `gfThreshold`,
+  `gfGlowScale`, `T_HdrCombineAlpha`). Our earlier replies on the issue
+  that blamed "HDR eye adaptation" and then "dynamic weather / cloud
+  shadows" were guesses; the Time Attack result rules out the second and
+  the exe does not support the first.
+- The sun is tested with a Direct3D 9 occlusion query per player
+  (`0x671CD0`; table of queries at `0x95E998`, the warning string "Sun
+  cannot find a unique occlusion query for this lpayer"). Each frame it
+  calls `GetData(…, D3DGETDATA_FLUSH)` (vtable `+0x1C`) and only on `S_OK`
+  turns the visible pixel count into a 0–255 visibility (`0x95D05C +
+  4·player`; constants 0.5, 255.0, ×5 when the word at `0x9E0CD4` is
+  below `0x400`), then re-issues the query around the sun quad. A query
+  that is not ready keeps the last value, so a high frame rate does not
+  feed garbage into it. That visibility only scales the colour of the sun
+  flare quads built at `0x671600` onwards (sun colour bytes `0x95D068..6A`,
+  intensity `0x95E9A4`); nothing else reads it. It is not smoothed over
+  time, so the flare pops as palm leaves cross the sun, but a flare adds
+  light: it is not an obvious cause of a darker scene.
+- The launcher's patches do not touch rendering: "pacer" changes who
+  writes the race clock, "timer" gives the simulation thread a 1 ms timer
+  and `Sleep(1)`, "video" ends a boot video that cannot play. A renderer
+  effect timed by the race clock could still in principle behave
+  differently with the pacer fix; that is untested.
+
+Frame limit: the launcher's `frame_limit` is DXVK's `d3d9.maxFrameRate`,
+so it applies under Linux/Wine/Proton only; on native Windows the game
+runs at the vsync rate of the screen (README, known limitations). With no
+evidence that a cap removes the dimming (one "seems to have helped", no
+frame rates given), no default was changed.
+
+Next evidence needed (asked on the issue): the same Tropical course with
+`stutter_fix = off` (plain `SEGA Rally.exe`, none of our patches), the
+screen's refresh rate and whether a 60 fps cap removes the dimming
+entirely, and a short video. Not tried here: native Windows, a Tropical
+race under Wine at an uncapped frame rate, a D3D9 frame capture.
+
 ## Aspect ratio
 
 - The game's renderer carries aspect tables in `.rdata`: two layouts
@@ -538,3 +603,5 @@ Windows Update never installs them.
 - doitsujin/dxvk issue #3320 (D3DX9 falling trees, d3dcompiler_47)
 - NeoGAF "Fighting Framerates — Help with Sega Rally Revo" (2016)
 - Steam community: force-feedback crash reports (app 10400/4790)
+- Issue #8 (Tropical dimming, 2026-11-27..12-02) and a static read of the
+  clean `SEGA Rally_SSE1.exe` (`22655a54…`) with Rizin, 2026-12-06
