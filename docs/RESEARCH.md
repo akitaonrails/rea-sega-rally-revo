@@ -252,35 +252,55 @@ fetches today; the page notes already recorded above mention only the
 search turned up no report of this dimming, on any frame rate. No
 community fix exists for it.
 
-What the clean `SEGA Rally_SSE1.exe` shows (read statically with Rizin,
-nothing run):
+What the clean `SEGA Rally_SSE1.exe` and `posteffects_data.sbf` actually do:
 
-- There is no eye-adaptation / auto-exposure code to be found: no
-  luminance, exposure or adaptation strings, constants or shaders. The
-  post-process pipeline is a bloom (`T_Brightpass`,
-  `T_BrightPassOldStyle`, `gfBrightpassOldStyleCutoff`, `gfThreshold`,
-  `gfGlowScale`, `T_HdrCombineAlpha`). Our earlier replies on the issue
-  that blamed "HDR eye adaptation" and then "dynamic weather / cloud
-  shadows" were guesses; the Time Attack result rules out the second and
-  the exe does not support the first.
-- The sun is tested with a Direct3D 9 occlusion query per player
+- **2026-12-10 correction (after the player shared a Tropical race video,
+  `youtu.be/Nc8T6oSW1ac`, showing the sky and white clouds dimming together
+  with the track over ~3-5 seconds while the 2D HUD stays at constant
+  brightness):** our 2026-12-06 static search missed the game's automatic
+  exposure because the shader source lives in zlib-compressed (`SBZ1`)
+  `posteffects_data.sbf` (`posteffects.fx`) and uses histogram/PS3 pass
+  names rather than the words "exposure" or "adaptation".
+  `PpeSegaRally` (`Sega_ML_PostEffects_PpeSegaRally.cpp`, `0x509F70..0x50C278`
+  in `SEGA Rally_SSE1.exe`) implements **Direct3D 9 occlusion-query
+  histogram auto-exposure**:
+  - Setup (`0x50C0C0..0x50C272`): initializes an 8-bin luminance threshold
+    table at `0x94CFD0..0x94CFEC` (`0.0, 0.125, 0.25, 0.375, 0.5, 0.625,
+    0.75, 0.875`, width `0.125` at `0x94CFCC`) and allocates a 3-query
+    `D3DQUERYTYPE_OCCLUSION` ring (`push 9` at `0x50C241`) per player view.
+  - Per-frame histogram sampling (`0x50B012..0x50B1F6`): polls completed
+    queries via `IDirect3DQuery9::GetData(..., D3DGETDATA_FLUSH)` (`0x50B047`),
+    normalizes the passing pixel count by the downsampled render-target area
+    into bin `[eax+edx*4+0x680]`, then brackets a full-screen `T_Histogram`
+    pass (`gfHistogramRange = (bin_low, 0.125, 0, 0)`) between
+    `D3DISSUE_BEGIN` (`0x50B0B5`) and `D3DISSUE_END` (`0x50B1C5`), testing
+    one of the 8 luminance bins per frame.
+  - Temporal smoothing and full-frame tone mapping (`0x50B1F7..0x50B57E`):
+    computes the weighted scene luminance across all 8 bins, clamps to the
+    course's `[min, max]` range (`+0x71C`, `+0x718`), smooths the current
+    adaptation state (`[esi+0x6C0]`) exponentially via `0x678F00` (`0x50B2CE`,
+    default smoothing factor `0.99` from `0x6E8B30` at `0x509FF0`, taking
+    roughly 3-5 seconds to settle), and uploads the resulting scale/offset
+    constants through `SetPixelShaderConstantF` (`0x50B578`) to
+    `T_Ps3SegaRallyPass1`. That shader tone-maps the entire 3D scene target
+    (sky, clouds, terrain, car) before the 2D HUD is composited.
+  - Why Tropical triggers it noticeably: Tropical alternates dense jungle
+    canopy with sudden open views of bright sky, white clouds, and sea glare,
+    driving the upper histogram bins high and pulling `T_Ps3SegaRallyPass1`
+    down across the whole 3D frame; furthermore, because 1 bin is sampled per
+    rendered frame and `0x50B2CE` smooths per frame, uncapped high refresh
+    rates step through the 8-bin cycle faster than the console target's
+    30/60 Hz cadence.
+- Separately, the sun flare uses its own Direct3D 9 occlusion query per player
   (`0x671CD0`; table of queries at `0x95E998`, the warning string "Sun
-  cannot find a unique occlusion query for this lpayer"). Each frame it
-  calls `GetData(…, D3DGETDATA_FLUSH)` (vtable `+0x1C`) and only on `S_OK`
-  turns the visible pixel count into a 0–255 visibility (`0x95D05C +
-  4·player`; constants 0.5, 255.0, ×5 when the word at `0x9E0CD4` is
-  below `0x400`), then re-issues the query around the sun quad. A query
-  that is not ready keeps the last value, so a high frame rate does not
-  feed garbage into it. That visibility only scales the colour of the sun
-  flare quads built at `0x671600` onwards (sun colour bytes `0x95D068..6A`,
-  intensity `0x95E9A4`); nothing else reads it. It is not smoothed over
-  time, so the flare pops as palm leaves cross the sun, but a flare adds
-  light: it is not an obvious cause of a darker scene.
-- The launcher's patches do not touch rendering: "pacer" changes who
-  writes the race clock, "timer" gives the simulation thread a 1 ms timer
-  and `Sleep(1)`, "video" ends a boot video that cannot play. A renderer
-  effect timed by the race clock could still in principle behave
-  differently with the pacer fix; that is untested.
+  cannot find a unique occlusion query for this lpayer") to scale the sun
+  flare quads (`0x671600` onwards); that path only affects flare sprites,
+  whereas `PpeSegaRally` tone-maps the whole 3D frame.
+- None of the launcher's binary patches (`pacer`, `timer`, `video`,
+  `borderless`, `keys`) touch `PpeSegaRally` (`0x509F70..0x50C278`): the
+  dimming is Sega Racing Studio's original 2007 post-processing pass. A
+  future optional patch could lock `[esi+0x6C0]` to a neutral value if
+  players want fixed exposure.
 
 Frame limit: the launcher's `frame_limit` is DXVK's `d3d9.maxFrameRate`,
 so it applies under Linux/Wine/Proton only; on native Windows the game
@@ -603,5 +623,6 @@ Windows Update never installs them.
 - doitsujin/dxvk issue #3320 (D3DX9 falling trees, d3dcompiler_47)
 - NeoGAF "Fighting Framerates — Help with Sega Rally Revo" (2016)
 - Steam community: force-feedback crash reports (app 10400/4790)
-- Issue #8 (Tropical dimming, 2026-11-27..12-02) and a static read of the
-  clean `SEGA Rally_SSE1.exe` (`22655a54…`) with Rizin, 2026-12-06
+- Issue #8 (Tropical dimming, 2026-11-27..12-10), `Shaders/posteffects_data.sbf`
+  (`SBZ1` `posteffects.fx`), and disassembly of `PpeSegaRally`
+  (`0x509F70..0x50C278`) in the clean `SEGA Rally_SSE1.exe` (`22655a54…`)
