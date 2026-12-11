@@ -140,6 +140,7 @@ pub fn plan(settings: &Settings, editions: &GameEditions, env: &Env) -> Plan {
     }
 
     let borderless = settings.effective_display_mode() == DisplayMode::Borderless;
+    let steady_exposure = !settings.effective_auto_exposure();
     let keys = settings.effective_keys();
     let key_table = (!keys.is_default()).then(|| keys.table());
     let mut patches = Vec::new();
@@ -156,6 +157,15 @@ pub fn plan(settings: &Settings, editions: &GameEditions, env: &Env) -> Plan {
             && let Some(set) = patches::video_set(edition.sha256)
         {
             sets.push(set);
+        }
+        if steady_exposure && name == launch {
+            match patches::steady_exposure_set(edition.sha256) {
+                Some(set) => sets.push(set),
+                None => notes.push(format!(
+                    "auto-exposure: turning it off needs the clean {SSE1_EXE}; running with the \
+                     game's auto-exposure"
+                )),
+            }
         }
         if let Some(set) = patches::aspect_set(edition.sha256, aspect) {
             sets.push(set);
@@ -591,6 +601,14 @@ mod tests {
             ("vsync", &["--vsync", "off"], |p, _| {
                 p.graphics.vsync == Some(false)
             }),
+            ("auto_exposure", &["--auto-exposure", "off"], |p, _| {
+                let sse1 = p
+                    .patches
+                    .iter()
+                    .find(|(name, _)| *name == SSE1_EXE)
+                    .unwrap();
+                sse1.1.iter().any(|set| set.name == "steady exposure")
+            }),
             ("frame_limit", &["--frame-limit", "off"], |p, _| {
                 p.dxvk_conf.as_deref() == Some("# no frame limit (managed by SRRLauncher)\n")
             }),
@@ -711,6 +729,61 @@ mod tests {
             plan.notes
                 .iter()
                 .any(|n| n.starts_with("keys: not available"))
+        );
+    }
+
+    #[test]
+    fn auto_exposure_off_patches_launched_clean_sse1_and_notes_when_unavailable() {
+        let off = file("auto_exposure = off\n");
+        let plan = plan(&off, &RIP, &linux());
+        assert_eq!(plan.launch, SSE1_EXE);
+        assert_eq!(
+            sets(&plan, SSE1_EXE),
+            ["pacer", "timer", "video", "steady exposure"]
+        );
+        assert_eq!(sets(&plan, MAIN_EXE), Vec::<&str>::new());
+        assert!(plan.notes.is_empty());
+
+        // SSE1-only folder with stutter_fix = off still launches clean SSE1.
+        let sse1_only = GameEditions {
+            main: None,
+            sse1: Some(Ok(&SSE1_CLEAN_BUILD)),
+        };
+        let plan = super::plan(
+            &file("stutter_fix = off\nauto_exposure = off\n"),
+            &sse1_only,
+            &windows(),
+        );
+        assert_eq!(plan.launch, SSE1_EXE);
+        assert_eq!(sets(&plan, SSE1_EXE), ["video", "steady exposure"]);
+
+        // Two-exe folder with stutter_fix = off launches NoDVD SEGA Rally.exe.
+        let plan = super::plan(
+            &file("stutter_fix = off\nauto_exposure = off\n"),
+            &RIP,
+            &windows(),
+        );
+        assert_eq!(plan.launch, MAIN_EXE);
+        assert_eq!(sets(&plan, MAIN_EXE), Vec::<&str>::new());
+        assert_eq!(sets(&plan, SSE1_EXE), Vec::<&str>::new());
+        assert!(
+            plan.notes
+                .iter()
+                .any(|n| n.starts_with("auto-exposure: turning it off needs"))
+        );
+
+        // Pre-patched community SSE1 build runs unpatched with a note.
+        let prepatched = GameEditions {
+            main: None,
+            sse1: Some(Ok(&SSE1_PACER_BUILD)),
+        };
+        let plan = super::plan(&off, &prepatched, &linux());
+        assert_eq!(plan.launch, SSE1_EXE);
+        assert_eq!(sets(&plan, SSE1_EXE), Vec::<&str>::new());
+        assert!(
+            plan.notes
+                .iter()
+                .any(|n| n.starts_with("auto-exposure: turning it off needs"))
         );
     }
 }

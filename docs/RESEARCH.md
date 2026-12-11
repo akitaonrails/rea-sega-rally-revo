@@ -229,7 +229,7 @@ NoDVD `SEGA Rally.exe` is not patched (owner decision of 2026-11-09
 covers borderless and keys only): a player launching it still needs one
 button press.
 
-## Scene dimming on Tropical, native Windows (issue #8, 2026-12-06; open)
+## Scene dimming on Tropical, native Windows (issue #8, 2026-12-06; resolved 2026-12-11)
 
 Report (Windows 11, RTX 2070 Super, launcher 0.6.2 and 0.6.3, clean
 `SEGA Rally_SSE1.exe` with `patches pacer + timer + video`): on the first
@@ -296,23 +296,61 @@ What the clean `SEGA Rally_SSE1.exe` and `posteffects_data.sbf` actually do:
   cannot find a unique occlusion query for this lpayer") to scale the sun
   flare quads (`0x671600` onwards); that path only affects flare sprites,
   whereas `PpeSegaRally` tone-maps the whole 3D frame.
-- None of the launcher's binary patches (`pacer`, `timer`, `video`,
+- None of the launcher's earlier binary patches (`pacer`, `timer`, `video`,
   `borderless`, `keys`) touch `PpeSegaRally` (`0x509F70..0x50C278`): the
-  dimming is Sega Racing Studio's original 2007 post-processing pass. A
-  future optional patch could lock `[esi+0x6C0]` to a neutral value if
-  players want fixed exposure.
-
-Frame limit: the launcher's `frame_limit` is DXVK's `d3d9.maxFrameRate`,
-so it applies under Linux/Wine/Proton only; on native Windows the game
-runs at the vsync rate of the screen (README, known limitations). With no
-evidence that a cap removes the dimming (one "seems to have helped", no
-frame rates given), no default was changed.
-
-Next evidence needed (asked on the issue): the same Tropical course with
-`stutter_fix = off` (plain `SEGA Rally.exe`, none of our patches), the
-screen's refresh rate and whether a 60 fps cap removes the dimming
-entirely, and a short video. Not tried here: native Windows, a Tropical
-race under Wine at an uncapped frame rate, a D3D9 frame capture.
+  dimming is Sega Racing Studio's original 2007 post-processing pass.
+- **Exact adaptation paths and our own patch (`patches::STEADY_EXPOSURE`,
+  `auto_exposure = off`, 2026-12-11; drafted as R4 in `docs/CONTRIBUTIONS.md`):**
+  - `PpeSegaRally` lives in `.bss` at `0x00A2F780` in clean
+    `SEGA Rally_SSE1.exe`. At `0x50B24C` it writes the weighted 8-bin scene
+    luminance (`scene_lum`) to `[edi+0x740]` (`0x00A2FEC0`), feeding two
+    auto-exposure paths in the renderer:
+  - **Path 1: Two-preset hysteresis override controller (`0x59A5A0`, called
+    every frame from `0x59B17A` when `[p1+0x18] != 0` and `kind == 5`, used by
+    Tropical).** On Canyon, Safari, and Tropical 1, `PpeSegaRally`'s direct
+    per-view adaptation range (`+0x720`, `0x00A2FEA0`) is `0.0`. Instead,
+    Tropical attaches a `kind = 5` hysteresis controller whose per-frame update
+    `0x59A5A0` calls `0x50DA50` (`PpeSegaRally::GetSceneLuminance`, the only
+    caller of `0x50DA50` and the only reader of `0x00A2FEC0` in the
+    executable) at `0x59A5E2`. On Tropical 1, the override block holds
+    `rate (+0x0C) = 1.0`, `low_thresh (+0x10) = 0.20`, and
+    `high_thresh (+0x14) = 0.30`:
+    - When `scene_lum > 0.30` (open bright sky, white clouds, or water glare),
+      target state `0x96759C` flips to `1.0`; when `scene_lum <= 0.20` (jungle
+      canopy), `0x96759C` flips back to `0.0`.
+    - Every rendered frame (`0x59A68D..0x59A6F7`), blend weight `0x967598`
+      steps linearly toward `0x96759C` by `rate * (1.0 / 30.0)` (`ds:0x6FD080`,
+      a fixed 30 fps console step, which is why uncapped frame rates on native
+      Windows dim abruptly while a 60 fps cap slows the transition down).
+    - `0x59A6FB..0x59ADB6` blends all 3D sun and ambient lighting uniforms
+      (`0x9E65F0..0x9E6698`), the 3D LUT row (`0xA2FFA0`, `gfColorLutRow`), and
+      the 10 `PpeSegaRally` post-effect floats (`call 0x4237C0` at `0x59ADB6`)
+      between Preset A (`[ov+0x2C]`, weight `1.0 - [0x967598]`, un-dimmed
+      Tropical lighting with `gvExposure.y = 0.524`) and Preset B (`[ov+0x30]`,
+      weight `[0x967598]`, darkened glare preset with `gvExposure.y = 0.512`
+      and reduced 3D lighting).
+    - Because track initialization (`0x5CCF70..0x5CCF95`) seeds
+      `0x967598 = -1.0` and `0x96759C = 1.0`, replacing the 5-byte prologue at
+      VA `0x0050DA50` (file offset `0x10DA50`, `A1 C0 0D A3 00`) with
+      `0F 57 C0 C3 90` (`xorps xmm0, xmm0; ret; nop`) reports `0.0f <= 0.20f`
+      on frame 1, snapping `0x96759C` and `0x967598` immediately to `0.0`
+      (100% Preset A) and holding them at `0.0` throughout the stage.
+  - **Path 2: Direct `PpeSegaRally` range smoothing (`0x50B2E3..0x50B537`).**
+    Course post-effect parameters loaded by `0x4237C0` place the floor exposure
+    at `+0x710`, bloom base at `+0x714`, `max_lum` at `+0x718`, `min_lum` at
+    `+0x71C`, adaptation range at `+0x720`, and smoothing factor at `+0x724`.
+    For any course with a non-zero `+0x720` range, `[esi+0x6C0]` smooths
+    between `0.0` (at `max_lum`) and `[edx+0x720]` (at `min_lum`), and
+    `0x50B4EB` loads `[eax+0x6C0]` (`D9 80 C0 06 00 00`) to upload
+    `gvExposure.y = [edx+0x710] + val / 20.0` and
+    `gvExposure.z = [edx+0x714] + val`. Replacing the 6 bytes at VA
+    `0x0050B4EB` (file offset `0x10B4EB`) with `D9 82 20 07 00 00`
+    (`fld dword ptr [edx+0x720]`) locks the direct path to its un-dimmed
+    baseline too, with 11 patched bytes total and no code cave.
+  - Applied to clean `SEGA Rally_SSE1.exe` only when `auto_exposure = off`
+    (default `on`); NoDVD `SEGA Rally.exe` is untouched per the owner decision
+    of 2026-11-09. Verified headless in Tropical 1 (`docs/RUNTIME_NOTES.md`,
+    2026-12-11).
 
 ## Aspect ratio
 

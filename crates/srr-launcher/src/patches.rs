@@ -15,6 +15,12 @@
 //!   its 16 ms beat holds on Windows too.
 //! - [`VIDEO`]: a video that cannot play (the boot logos the launcher
 //!   switches off) ends at once instead of waiting for a button.
+//! - [`STEADY_EXPOSURE`]: returns `0.0` from `PpeSegaRally`'s scene-luminance
+//!   reader (`0x50DA50`) so the hysteresis preset controller (`0x59A5A0`)
+//!   stays on the course's un-dimmed lighting preset, and locks
+//!   `PpeSegaRally`'s direct tone-mapping upload (`0x50B4EB`) to the course's
+//!   un-dimmed range (`[edx+0x720]`) instead of `[eax+0x6c0]`
+//!   (`auto_exposure = off`).
 //! - The aspect sets: the renderer's 16:9 constant (`39 8E E3 3F`) in its
 //!   two aspect tables becomes 21:9 or 32:9 for ultra-wide resolutions,
 //!   the PCGamingWiki/WSGF hex edit at this build's own offsets.
@@ -580,6 +586,67 @@ pub fn video_set(build: [u8; 32]) -> Option<&'static PatchSet> {
     (build == SSE1_CLEAN).then_some(&VIDEO)
 }
 
+/// `PpeSegaRally` (`0x509F70..0x50DA80` in `SEGA Rally_SSE1.exe`) measures
+/// live weighted scene luminance from an 8-bin D3D9 occlusion-query histogram
+/// into `[edi+0x740]` (`0x00A2FEC0` at `0x50B24C`), feeding two auto-exposure
+/// paths:
+///
+/// 1. Courses with a two-preset hysteresis override (`kind = 5`, handled by
+///    `0x59A5A0`, such as Tropical) call `0x50DA50` (`GetSceneLuminance`, the
+///    only reader of `0x00A2FEC0`) every frame. When scene luminance exceeds
+///    the high threshold (`0.30` on Tropical 1, triggered by bright sky, white
+///    clouds, or water glare), `0x96759C` flips to `1.0` and `0x967598` ramps
+///    by `rate / 30.0` per rendered frame (`0x6FD080`) toward a darkened sun,
+///    ambient, LUT, and `gvExposure` preset (`[ov+0x30]`), returning to the
+///    bright preset (`[ov+0x2C]`) only below the low threshold (`0.20`).
+///    Returning `0.0` (`xorps xmm0, xmm0; ret`) from `0x50DA50` snaps
+///    `0x96759C` and `0x967598` to `0.0` on frame 1 and holds 100% of the
+///    un-dimmed preset throughout the stage.
+/// 2. `PpeSegaRally`'s direct exposure upload at `0x50B4EB` (right after
+///    `mov eax,[esp+0x1c]` and `mov edx,[esp+0x3c]`) loads `[eax+0x6c0]` to
+///    compute `gvExposure.y` (`[edx+0x710] + val / 20.0`) and `gvExposure.z`
+///    (`[edx+0x714] + val`). Reading `[edx+0x720]` instead keeps any course
+///    with a non-zero direct adaptation range at its un-dimmed baseline
+///    (issue #8).
+const SCENE_LUMINANCE_READER: u32 = 0x0050_DA50;
+/// `mov eax, ds:0x00A30DC0`: prologue of `PpeSegaRally::GetSceneLuminance`.
+const SCENE_LUMINANCE_ORIGINAL: [u8; 5] = [0xA1, 0xC0, 0x0D, 0xA3, 0x00];
+/// `xorps xmm0, xmm0; ret; nop`: report `0.0f` scene luminance.
+const SCENE_LUMINANCE_PATCHED: [u8; 5] = [0x0F, 0x57, 0xC0, 0xC3, 0x90];
+const EXPOSURE_UPLOAD: u32 = 0x0050_B4EB;
+/// `fld dword ptr [eax+0x6c0]`: the histogram-smoothed adaptation value.
+const EXPOSURE_ORIGINAL: [u8; 6] = [0xD9, 0x80, 0xC0, 0x06, 0x00, 0x00];
+/// `fld dword ptr [edx+0x720]`: the course's un-dimmed adaptation range.
+const EXPOSURE_PATCHED: [u8; 6] = [0xD9, 0x82, 0x20, 0x07, 0x00, 0x00];
+
+/// Steady un-dimmed 3D scene brightness (`auto_exposure = off`, clean SSE1).
+pub const STEADY_EXPOSURE: PatchSet = PatchSet {
+    name: "steady exposure",
+    summary: "Keeps each course's un-dimmed 3D brightness instead of darkening on bright sky or clouds",
+    editions: &[SSE1_CLEAN],
+    sites: &[
+        PatchSite {
+            at: At::Va(SCENE_LUMINANCE_READER),
+            original: &SCENE_LUMINANCE_ORIGINAL,
+            patched: &SCENE_LUMINANCE_PATCHED,
+            note: "PpeSegaRally scene-luminance reader: return 0.0 so the hysteresis preset controller stays on the un-dimmed preset",
+        },
+        PatchSite {
+            at: At::Va(EXPOSURE_UPLOAD),
+            original: &EXPOSURE_ORIGINAL,
+            patched: &EXPOSURE_PATCHED,
+            note: "PpeSegaRally exposure upload: read the course's un-dimmed range [edx+0x720] instead of the adapted [eax+0x6c0]",
+        },
+    ],
+    caves: &[],
+    results: &[],
+};
+
+/// The steady-exposure set for a build, `None` for a build without one.
+pub fn steady_exposure_set(build: [u8; 32]) -> Option<&'static PatchSet> {
+    (build == SSE1_CLEAN).then_some(&STEADY_EXPOSURE)
+}
+
 /// The addresses and the two sets of a build that has them.
 fn build_of(build: [u8; 32]) -> Option<(&'static Build, &'static PatchSet, &'static PatchSet)> {
     if build == SSE1_CLEAN {
@@ -607,10 +674,11 @@ pub fn keys_set(build: [u8; 32]) -> Option<&'static PatchSet> {
 }
 
 /// Every set, for docs and the real-game test.
-pub const ALL: [&PatchSet; 11] = [
+pub const ALL: [&PatchSet; 12] = [
     &PACER,
     &TIMER,
     &VIDEO,
+    &STEADY_EXPOSURE,
     &ASPECT_21_SSE1,
     &ASPECT_32_SSE1,
     &ASPECT_21_MAIN,
@@ -939,6 +1007,26 @@ mod tests {
     }
 
     #[test]
+    fn the_steady_exposure_set_locks_the_undimmed_course_range() {
+        assert_eq!(STEADY_EXPOSURE.name, "steady exposure");
+        assert_eq!(STEADY_EXPOSURE.editions, &[SSE1_CLEAN]);
+        assert_eq!(steady_exposure_set(SSE1_CLEAN), Some(&STEADY_EXPOSURE));
+        assert_eq!(steady_exposure_set(SSE1_PACER), None);
+        assert_eq!(steady_exposure_set(MAIN_NODVD), None);
+        assert_eq!(STEADY_EXPOSURE.sites.len(), 2);
+        let reader = &STEADY_EXPOSURE.sites[0];
+        assert_eq!(reader.at, At::Va(0x0050_DA50));
+        assert_eq!(reader.original, &[0xA1, 0xC0, 0x0D, 0xA3, 0x00]);
+        assert_eq!(reader.patched, &[0x0F, 0x57, 0xC0, 0xC3, 0x90]);
+        let upload = &STEADY_EXPOSURE.sites[1];
+        assert_eq!(upload.at, At::Va(0x0050_B4EB));
+        assert_eq!(upload.original, &[0xD9, 0x80, 0xC0, 0x06, 0x00, 0x00]);
+        assert_eq!(upload.patched, &[0xD9, 0x82, 0x20, 0x07, 0x00, 0x00]);
+        assert!(STEADY_EXPOSURE.caves.is_empty());
+        assert!(ALL.contains(&&STEADY_EXPOSURE));
+    }
+
+    #[test]
     fn the_site_table_describes_itself() {
         let rows = patch::describe(&ASPECT_21_SSE1, None).unwrap();
         let table = patch::to_markdown(&rows);
@@ -963,6 +1051,7 @@ mod tests {
                 &PACER,
                 &TIMER,
                 &VIDEO,
+                &STEADY_EXPOSURE,
                 &ASPECT_21_SSE1,
                 &BORDERLESS_SSE1,
                 &KEYS_SSE1,

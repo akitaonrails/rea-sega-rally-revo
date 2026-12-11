@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Added
+
+- **Auto-exposure toggle (`auto_exposure` / `--auto-exposure`, Picture:
+  Auto-exposure)**: setting `auto_exposure = off` patches the private copy of
+  the clean `SEGA Rally_SSE1.exe` (`patches::STEADY_EXPOSURE`) so
+  `PpeSegaRally`'s 8-bin occlusion-query luminance histogram no longer triggers
+  the hysteresis preset controller (`0x59A5A0`) or shifts direct tone-mapping
+  exposure, keeping bright sky and white clouds from darkening the 3D track and
+  cockpit on courses such as Tropical
+  ([#8](https://github.com/akitaonrails/rea-sega-rally-revo/issues/8)).
+  Default remains `on` (the 2007 look).
+
 ## v0.6.4 - 2026-12-04
 
 ### Changed

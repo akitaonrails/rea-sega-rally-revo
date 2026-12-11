@@ -22,6 +22,7 @@ Settings {
     vsync: Some(
         false,
     ),
+    auto_exposure: None,
     frame_limit: Some(
         Fps120,
     ),

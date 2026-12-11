@@ -769,3 +769,46 @@ in HKCU, an HKLM value is carried over and HKLM is never written.
 
 Pending: native Windows, unelevated (the language applies; no admin
 prompt), and Proton.
+
+## 2026-12-11 - Auto-exposure switch on Tropical 1 (issue #8)
+
+Headless in the `gaming` distrobox: release `SRRLauncher.exe` and
+`rea_close_hook.dll` (i686, lld) with DXVK 3.2 and Wine 11.21, `env -i`,
+`gamescope --backend headless` (1280x720 at 60 Hz for in-game runs;
+2560x1440 at 96 DPI for the retaken `docs/images/launcher-picture.jpg`),
+the owner's full rip mapped read-only as `D:\` (both exe SHA-256 hashes
+verified identical before and after), private copy at `R:\` under
+`.work/live/`, input via Win32 `SendInput` scancodes (`Quick Race ->
+Tropical -> Tropical 1`).
+
+Live Tropical 1 findings and A/B verification:
+
+- On Tropical 1, `PpeSegaRally`'s direct adaptation range (`0x00A2FEA0`,
+  `+0x720`) is `0.0`; instead, `[p1+0x18]` attaches a `kind = 5` hysteresis
+  controller (`0x59A5A0`) with `low_thresh = 0.20`, `high_thresh = 0.30`,
+  and a fixed `1/30` per-frame blend rate (`0x6FD080`) between Preset A
+  (`gvExposure.y = 0.5240`, un-dimmed 3D lighting) and Preset B
+  (`gvExposure.y = 0.5120`, darkened 3D sun/ambient lighting and LUT row).
+  `0x59A5A0` reads live 8-bin scene luminance exclusively through
+  `0x50DA50` (`0x00A2FEC0`).
+- `patches::STEADY_EXPOSURE` (`auto_exposure = off`) patches both
+  `0x0050DA50` (`A1 C0 0D A3 00` -> `0F 57 C0 C3 90`, returning `0.0f` scene
+  luminance) and `0x0050B4EB` (`D9 80 C0 06 00 00` -> `D9 82 20 07 00 00`).
+
+| Run on Tropical 1 starting grid (identical camera) | Bytes at `0x50DA50` / `0x50B4EB` | Before bright-sky stimulus | With bright-sky stimulus (`0xA2FEC0 = 0.45 > 0.30`) | Upper-3D RGB mean (before -> stimulus) |
+| --- | --- | --- | --- | --- |
+| `--auto-exposure on` (default) | `a1 c0 0d a3 00` / `d9 80 c0 06 00 00` | `blend = 0.0000`, `target = 0.0000`, `gvExposure.y = 0.5240` | `blend = 1.0000`, `target = 1.0000`, `gvExposure.y = 0.5120` | `[79.53, 90.91, 71.46]` -> **`[76.30, 90.00, 71.68]`** (dims) |
+| `--auto-exposure off` | `0f 57 c0 c3 90` / `d9 82 20 07 00 00` | `blend = 0.0000`, `target = 0.0000`, `gvExposure.y = 0.5240` | `blend = 0.0000`, `target = 0.0000`, `gvExposure.y = 0.5240` | `[79.44, 90.83, 71.43]` -> **`[79.27, 90.71, 71.34]`** (steady) |
+
+- Driving Tropical 1 for 14 s with `--auto-exposure off` held
+  `blend_0x967598 = 0.0000`, `target_0x96759C = 0.0000`, and
+  `gvExposure.y = 0.5240` across all 56 samples.
+- `SRR_GAME_DIR=… cargo test --workspace --locked -- --ignored`:
+  `patches::tests::real_game` passed with `STEADY_EXPOSURE` alongside
+  `PACER`, `TIMER`, `VIDEO`, `ASPECT_21_SSE1`, `BORDERLESS_SSE1`, and
+  `KEYS_SSE1`.
+- `docs/images/launcher-picture.jpg` retaken headlessly (`880x640`) showing
+  the new `Auto-exposure` (`On` / `Off`) row under `Picture -> Detail`.
+
+Pending: native Windows 10/11 verification on uncapped high-refresh
+displays.

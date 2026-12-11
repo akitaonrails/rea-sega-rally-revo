@@ -9,6 +9,7 @@ Settings {
     quality: None,
     anti_aliasing: None,
     vsync: None,
+    auto_exposure: None,
     frame_limit: None,
     stutter_fix: None,
     rumble: None,

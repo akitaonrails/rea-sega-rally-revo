@@ -32,13 +32,14 @@ loading wait is cut out).*
 | Every race microstutters, and Championship stages after the first judder | Applies the launcher's stutter fix (a clean-room rewrite after stuken's analysis) to the private copy |
 | On Windows the race hitches about once a second | With the stutter fix, gives the game's simulation thread the 1 ms timer it needs (Windows 10 2004+ no longer lends it one) |
 | Frame pacing is uneven | Caps the frame rate at 60 fps, or 120 or off for high-refresh screens (Linux, Wine and Proton) |
+| Bright sky or white clouds darken the 3D track and cockpit for several seconds | Optional `Auto-exposure = Off` keeps each course's un-dimmed 3D brightness steady (clean `SEGA Rally_SSE1.exe`) |
 | Community fixes overwrite your install | Everything happens in a private copy; your game folder is only read |
 
 ## Screenshots
 
 | Play | Picture | Controls |
 | --- | --- | --- |
-| ![The Play tab with the game folder found (both v4.0.6.0 executables), the four looks and the stutter fix](docs/images/launcher-play.jpg) | ![The Picture tab: resolution chips, what the game will run at, quality and vsync](docs/images/launcher-picture.jpg) | ![The Controls tab: pad status, the force-feedback warning and the Test rumble button](docs/images/launcher-controls.jpg) |
+| ![The Play tab with the game folder found (both v4.0.6.0 executables), the four looks and the stutter fix](docs/images/launcher-play.jpg) | ![The Picture tab: resolution chips, display mode, quality, vsync, anti-aliasing and auto-exposure](docs/images/launcher-picture.jpg) | ![The Controls tab: pad status, the force-feedback warning and the Test rumble button](docs/images/launcher-controls.jpg) |
 
 ## What you need
 
@@ -144,9 +145,9 @@ the button.
 
 **Play** has the game folder, the looks, the stutter fix, the frame limit,
 the menu language and the DirectX 9 download. **Picture** has the
-resolution (with the size and aspect the game will run at), the quality,
-vsync and the display mode; changing the first three turns the look into
-**Custom**. **Controls** shows the connected Xbox-style pads, the
+resolution (with the size and aspect the game will run at), the display
+mode, the quality, vsync, anti-aliasing and auto-exposure; changing
+resolution, quality or vsync turns the look into **Custom**. **Controls** shows the connected Xbox-style pads, the
 pad-rumble switch, a **Test rumble** button, which only checks that the
 pad accepts rumble, and your keyboard keys.
 
@@ -243,9 +244,11 @@ commented `launcher.cfg` listing every option.
 | `language` / `--language` | Play: Language | `English`, `French`, `German`, `Spanish`, `Italian`, `Polish` | the game's (English when it has none) | The language of the game's menus. |
 | `resolution` / `--resolution` | Picture: Resolution | `auto` or `WIDTHxHEIGHT` | the game's (your screen on a first run) | The game's screen size; `auto` uses your screen. Ultra-wide sizes (21:9 such as 3440×1440, 32:9 such as 5120×1440) get the aspect fix so the picture isn't stretched. |
 | `quality` / `--quality` | Picture: Quality | `normal`, `high`, `ultra` | the game's (High on a first run) | The game's detail preset: Normal is the 2007 look, High sharper shadows and track detail, Ultra every slider at maximum. |
+| `anti_aliasing` / `--anti-aliasing` | Picture: Anti-aliasing | `off`, `2x`, `4x`, `8x` | the game's (`off` on a first run) | Multisample anti-aliasing (MSAA) in `config.ini` (`--msaa` also works). |
 | `display_mode` / `--display-mode` | Picture: Display mode | `fullscreen`, `borderless` | fullscreen | Fullscreen is the game's own: it switches the screen to the resolution. Borderless puts the game in a window without borders that covers the whole screen: no display-mode switch, quick Alt+Tab, and a smaller resolution is scaled up to the screen. Under Linux the game's Wine desktop then covers the screen too. Patches the private copy (the clean `SEGA Rally_SSE1.exe` or the full rip's `SEGA Rally.exe`). |
 | `keys` / `--keys` | Controls: Keyboard keys | `action=key` pairs, e.g. `accelerate=up, brake=down` | the manual's keys | Your own keyboard keys: see [Keyboard](#keyboard). |
 | `vsync` / `--vsync` | Picture: Vsync | `on`, `off` | the game's (on on a first run) | Waits for the screen's refresh: no tearing. Off can tear on screens above 60 Hz. |
+| `auto_exposure` / `--auto-exposure` | Picture: Auto-exposure | `on`, `off` | `on` | When `off`, patches the private copy of the clean `SEGA Rally_SSE1.exe` so bright sky and clouds no longer darken the 3D scene (`PpeSegaRally` reports zero scene luminance to the hysteresis lighting controller and locks its direct exposure range). |
 
 An unset option keeps the game's own value: once the game has its
 `config.ini`, the launcher writes only the options set in `launcher.cfg`,

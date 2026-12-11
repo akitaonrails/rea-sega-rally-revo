@@ -88,6 +88,7 @@ fn ready(ui: &mut Harness<'static, Window>) {
     window.check = Check::Found {
         names: vec!["PC v4.0.6.0 (SSE1, clean)"],
         pacer: true,
+        has_main: false,
     };
     ui.run();
 }
@@ -134,6 +135,11 @@ fn every_option_control_is_labelled_and_described() {
     assert_eq!(
         testing::description(&vsync).as_deref(),
         Some(config::option("vsync").description)
+    );
+    let exposure = ui.get_by_role_and_label(Role::Switch, "Auto-exposure");
+    assert_eq!(
+        testing::description(&exposure).as_deref(),
+        Some(config::option("auto_exposure").description)
     );
     // The removed aspect choice is gone for good.
     assert!(ui.query_by_label("16:10").is_none());
@@ -213,6 +219,7 @@ fn disabled_reasons_show_in_place_once() {
     ui.state_mut().check = Check::Found {
         names: vec!["PC v4.0.6.0 (NoDVD SEGA Rally.exe)"],
         pacer: false,
+        has_main: true,
     };
     ui.run();
     let shown =
@@ -225,6 +232,26 @@ fn disabled_reasons_show_in_place_once() {
     assert_eq!(shown(&ui, "SEGA Rally_SSE1.exe"), 2, "description + reason");
     // The frame limit: no DXVK on native Windows.
     assert_eq!(shown(&ui, "Needs DXVK"), 1);
+    tab(&mut ui, "Picture");
+    let exposure = ui.get_by_role_and_label(Role::Switch, "Auto-exposure");
+    assert!(testing::disabled(&exposure));
+    let exposure_reason = form::auto_exposure_disabled(Some(false), true).unwrap();
+    assert_eq!(shown(&ui, exposure_reason), 1);
+    // Two-exe folder with stutter fix turned off: says to turn Stutter fix on.
+    ui.state_mut().check = Check::Found {
+        names: vec![
+            "PC v4.0.6.0 (NoDVD SEGA Rally.exe)",
+            "PC v4.0.6.0 (SSE1, clean)",
+        ],
+        pacer: true,
+        has_main: true,
+    };
+    ui.state_mut().form.stutter_fix = false;
+    ui.run();
+    let exposure = ui.get_by_role_and_label(Role::Switch, "Auto-exposure");
+    assert!(testing::disabled(&exposure));
+    let main_reason = form::auto_exposure_disabled(Some(true), true).unwrap();
+    assert_eq!(shown(&ui, main_reason), 1);
 }
 
 #[test]
@@ -437,6 +464,13 @@ fn display_mode_and_keys_reach_the_saved_file() {
         ui.state().form.anti_aliasing,
         srr_launcher::config::AntiAliasing::X4
     );
+    ui.get_by_role_and_label(Role::Switch, "Auto-exposure")
+        .scroll_to_me();
+    ui.run();
+    ui.get_by_role_and_label(Role::Switch, "Auto-exposure")
+        .click();
+    ui.run();
+    assert!(!ui.state().form.auto_exposure);
     tab(&mut ui, "Controls");
     assert!(
         ui.query_by_label_contains("Accelerate: A, Brake / reverse: Z")
@@ -460,6 +494,7 @@ fn display_mode_and_keys_reach_the_saved_file() {
     let saved = ui.state().form.save("", None);
     assert!(saved.contains("display_mode = borderless"), "{saved}");
     assert!(saved.contains("anti_aliasing = 4x"), "{saved}");
+    assert!(saved.contains("auto_exposure = off"), "{saved}");
     assert!(saved.contains("keys = accelerate=up"), "{saved}");
     // Two actions on one key: said in place, in the window's words.
     ui.state_mut().form.keys = "accelerate=z".into();

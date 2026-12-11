@@ -45,6 +45,12 @@
 # Values: on or off.
 #vsync =
 
+# The game dims the 3D scene when bright sky or clouds fill the view. Off
+# keeps the course's un-dimmed brightness steady. Needs the clean SEGA
+# Rally_SSE1.exe.
+# Values: on or off.
+#auto_exposure =
+
 # The highest frame rate under Linux, Wine or Proton (through DXVK). 60 is
 # the steady default.
 # Values: 60, 120 or off.

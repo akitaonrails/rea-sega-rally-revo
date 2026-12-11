@@ -16,6 +16,7 @@ this repository's updates noted.
 | R1 | stuken's SegaRallyRevoStutterFix fixes the 16/17 ms jitter and the Championship stage-2 stutter | PCGW *Sega Rally Revo*, Frame rate | **ready** |
 | R2 | ultra-wide aspect-table offsets for the clean `SEGA Rally_SSE1.exe` v4.0.6.0 | PCGW Ultra-widescreen | needs verification (no 21:9 screen tested) |
 | R3 | Sega Rally Revo under Wine: saved-game layout, Wine desktop on multi-monitor hosts, slow logo videos, DXVK on hybrid GPUs | PCGW Linux note | **ready**, with the update below |
+| R4 | disable automatic 3D scene dimming (histogram auto-exposure) in clean `SEGA Rally_SSE1.exe` v4.0.6.0 | PCGW *Sega Rally Revo*, Video | **ready** (verified headless in game, 2026-12-11); not posted |
 | U1 | ask stuken to add a licence to SegaRallyRevoStutterFix | upstream issue | draft, owner to decide |
 
 ## Ready drafts
@@ -79,6 +80,22 @@ prefix without winetricks and reached a race, so with Wine 11.20 the
 built-in DLLs sufficed; the crash may have been the missing saved-game
 layout. Drop that bullet, or phrase it as "if the main menu still crashes
 after creating the saved-game files, install d3dx9 (winetricks)".
+
+### R4: Sega Rally Revo: disable automatic scene dimming
+
+Page: <https://www.pcgamingwiki.com/wiki/Sega_Rally_Revo>, Video section. On bright courses such as Tropical, the game's 8-bin Direct3D 9 occlusion-query luminance histogram (`PpeSegaRally`, `0x509F70..0x50DA80`) feeds a two-preset hysteresis controller (`0x59A5A0`) that darkens the 3D lighting, LUT row, and exposure whenever bright sky or white clouds push scene luminance past `0.30`, stepping at `1/30` per rendered frame while the 2D HUD stays at full brightness. Draft:
+
+```wikitext
+{{Fixbox|description=Disable automatic scene dimming (auto-exposure)|ref=<ref>{{Refcheck|user=OWNER|date=2026-12-11|comment=Verified on Tropical 1 with clean SEGA Rally_SSE1.exe v4.0.6.0 under Wine 11.21 + DXVK 3.2.}}</ref>|fix=
+{{ii}} Keeps each course's un-dimmed 3D brightness instead of darkening the track and sky when bright clouds or water glare fill the view.
+{{ii}} Only for the clean {{file|SEGA Rally_SSE1.exe}} v4.0.6.0 (3,727,360 bytes, SHA-256 <code>22655a54bad6932239ade58325703bd4b5a2020376737748026443fa5aadf76e</code>).
+# Back up {{file|SEGA Rally_SSE1.exe}} and open it in a hex editor.
+# At file offset '''10DA50''' (VA <code>0x0050DA50</code>), replace <code>A1 C0 0D A3 00</code> with <code>0F 57 C0 C3 90</code>.
+# At file offset '''10B4EB''' (VA <code>0x0050B4EB</code>), replace <code>D9 80 C0 06 00 00</code> with <code>D9 82 20 07 00 00</code>.
+}}
+```
+
+Notes: `0x0050DA50` (`PpeSegaRally::GetSceneLuminance`, the sole reader of `[PpeSegaRally+0x740]` at `0x00A2FEC0`) is called every frame by `0x59A5A0` to blend between a course's un-dimmed preset (`[ov+0x2C]`) and darkened glare preset (`[ov+0x30]`); returning `0.0f` (`xorps xmm0, xmm0; ret; nop`) keeps `0x967598` and `0x96759C` at `0.0` (100% un-dimmed preset) from frame 1 onward. `0x0050B4EB` (`fld dword ptr [eax+0x6c0]` -> `fld dword ptr [edx+0x720]`) locks `PpeSegaRally`'s direct range-smoothing upload to `[edx+0x720]` as well.
 
 ## After verification
 

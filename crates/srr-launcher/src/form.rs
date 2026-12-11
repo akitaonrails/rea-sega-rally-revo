@@ -53,6 +53,7 @@ pub struct Form {
     pub look: Look,
     pub frame_limit: FrameLimit,
     pub anti_aliasing: AntiAliasing,
+    pub auto_exposure: bool,
     pub stutter_fix: bool,
     pub rumble: bool,
     pub display_mode: DisplayMode,
@@ -78,6 +79,7 @@ impl Form {
             picture,
             frame_limit: settings.effective_frame_limit(),
             anti_aliasing: settings.effective_anti_aliasing(),
+            auto_exposure: settings.effective_auto_exposure(),
             stutter_fix: settings.effective_stutter_fix(),
             rumble: settings.effective_rumble(),
             display_mode: settings.effective_display_mode(),
@@ -160,6 +162,7 @@ impl Form {
             ("quality", picture.quality.key().to_string()),
             ("anti_aliasing", self.anti_aliasing.key().to_string()),
             ("vsync", cfg::on_off(picture.vsync).to_string()),
+            ("auto_exposure", cfg::on_off(self.auto_exposure).to_string()),
             ("frame_limit", self.frame_limit.key().to_string()),
             ("stutter_fix", cfg::on_off(self.stutter_fix).to_string()),
             ("rumble", cfg::on_off(self.rumble).to_string()),
@@ -193,6 +196,23 @@ pub fn stutter_fix_disabled(folder: Option<bool>) -> Option<&'static str> {
 /// Why the frame-limit chips are disabled, if they are.
 pub fn frame_limit_disabled(dxvk: bool) -> Option<&'static str> {
     (!dxvk).then_some("Needs DXVK: Linux, Wine or Proton. On Windows the game follows vsync.")
+}
+
+/// Why the auto-exposure switch is disabled, if it is: `clean_sse1` is
+/// `None` before a usable game folder is chosen, else whether the folder
+/// holds the clean `SEGA Rally_SSE1.exe`; `main_runs` is true when
+/// `SEGA Rally.exe` will run instead because `stutter_fix` is off.
+pub fn auto_exposure_disabled(clean_sse1: Option<bool>, main_runs: bool) -> Option<&'static str> {
+    match clean_sse1 {
+        None => None,
+        Some(false) => Some(
+            "This folder has no clean SEGA Rally_SSE1.exe, so the game keeps its own auto-exposure.",
+        ),
+        Some(true) if main_runs => {
+            Some("Turn Stutter fix on so the launcher runs SEGA Rally_SSE1.exe.")
+        }
+        Some(true) => None,
+    }
 }
 
 /// The resolution chips: Auto, the screen's own size, 1080p, 1440p, 4K,
@@ -244,6 +264,7 @@ mod tests {
         assert_eq!(form.picture.resolved(SCREEN).resolution, Some((3840, 2160)));
         assert_eq!(form.picture.quality, Quality::High);
         assert_eq!(form.frame_limit, FrameLimit::Fps60);
+        assert!(form.auto_exposure);
         assert!(form.stutter_fix);
     }
 
@@ -289,6 +310,7 @@ mod tests {
             SCREEN,
         );
         form.frame_limit = FrameLimit::Off;
+        form.auto_exposure = false;
         form.stutter_fix = false;
         form.language = "Polish".into();
         let (settings, warnings) = Settings::parse_file(&form.save(&template(), SCREEN));
@@ -297,6 +319,7 @@ mod tests {
         assert_eq!(loaded.game, form.game);
         assert_eq!(loaded.picture, form.picture.resolved(SCREEN));
         assert_eq!(loaded.frame_limit, FrameLimit::Off);
+        assert!(!loaded.auto_exposure);
         assert!(!loaded.stutter_fix);
         assert_eq!(loaded.language, "Polish");
         // vsync off makes it a custom look, not the Steam Deck preset
@@ -395,6 +418,18 @@ mod tests {
         assert_eq!(stutter_fix_disabled(Some(true)), None);
         assert!(frame_limit_disabled(false).unwrap().contains("DXVK"));
         assert_eq!(frame_limit_disabled(true), None);
+        assert_eq!(auto_exposure_disabled(None, false), None);
+        assert_eq!(auto_exposure_disabled(Some(true), false), None);
+        assert!(
+            auto_exposure_disabled(Some(false), false)
+                .unwrap()
+                .contains("SEGA Rally_SSE1.exe")
+        );
+        assert!(
+            auto_exposure_disabled(Some(true), true)
+                .unwrap()
+                .contains("Stutter fix")
+        );
     }
 
     #[test]

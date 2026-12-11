@@ -79,6 +79,7 @@ pub enum Check {
     Found {
         names: Vec<&'static str>,
         pacer: bool,
+        has_main: bool,
     },
     Problem(String),
 }
@@ -101,6 +102,7 @@ pub fn check_game(folder: &str) -> Check {
         Check::Found {
             names: editions.names(),
             pacer: editions.pacer_available(),
+            has_main: editions.main_known().is_some(),
         }
     } else {
         Check::Problem(editions.refusal())
@@ -163,6 +165,12 @@ impl Window {
             Check::Found { pacer, .. } => Some(pacer),
             _ => None,
         }
+    }
+
+    /// True when the chosen folder holds `SEGA Rally.exe` and `stutter_fix` is
+    /// off, so `SEGA Rally.exe` will launch instead of `SEGA Rally_SSE1.exe`.
+    fn main_runs_instead(&self) -> bool {
+        matches!(self.check, Check::Found { has_main: true, .. }) && !self.form.stutter_fix
     }
 
     /// Why Play waits while the DirectX files download or unpack (closing the
@@ -589,6 +597,16 @@ impl Window {
             && let Some(aa) = AntiAliasing::parse(&text)
         {
             self.form.anti_aliasing = aa;
+        }
+        let exposure_disabled =
+            form::auto_exposure_disabled(self.folder_has_pacer(), self.main_runs_instead());
+        if let Some(text) = table_row(
+            ui,
+            "auto_exposure",
+            cfg::on_off(self.form.auto_exposure),
+            exposure_disabled,
+        ) {
+            self.form.auto_exposure = text == cfg::on_off(true);
         }
         self.form.edit_picture(picture, screen);
     }

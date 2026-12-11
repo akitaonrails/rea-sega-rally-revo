@@ -338,6 +338,13 @@ pub const OPTIONS: &[OptionSpec] = &[
         "Waits for the screen's refresh: no tearing. Off can tear on screens above 60 Hz.",
     ),
     OptionSpec::new(
+        "auto_exposure",
+        Kind::Toggle,
+        "Auto-exposure",
+        "The game dims the 3D scene when bright sky or clouds fill the view. Off keeps the course's un-dimmed brightness steady. Needs the clean SEGA Rally_SSE1.exe.",
+    )
+    .with_aliases(&["auto-exposure"]),
+    OptionSpec::new(
         "frame_limit",
         Kind::Choice(FRAME_LIMITS),
         "Frame limit",
@@ -467,6 +474,7 @@ pub struct Settings {
     pub quality: Option<Quality>,
     pub anti_aliasing: Option<AntiAliasing>,
     pub vsync: Option<bool>,
+    pub auto_exposure: Option<bool>,
     pub frame_limit: Option<FrameLimit>,
     pub stutter_fix: Option<bool>,
     pub rumble: Option<bool>,
@@ -582,6 +590,7 @@ impl Settings {
             ("quality", Value::Choice(quality)) => self.quality = Quality::parse(quality),
             ("anti_aliasing", Value::Choice(aa)) => self.anti_aliasing = AntiAliasing::parse(aa),
             ("vsync", Value::Toggle(on)) => self.vsync = Some(on),
+            ("auto_exposure", Value::Toggle(on)) => self.auto_exposure = Some(on),
             ("frame_limit", Value::Choice(limit)) => self.frame_limit = FrameLimit::parse(limit),
             ("stutter_fix", Value::Toggle(on)) => self.stutter_fix = Some(on),
             ("rumble", Value::Toggle(on)) => self.rumble = Some(on),
@@ -637,6 +646,7 @@ impl Settings {
             quality: over.quality.or(base.quality),
             anti_aliasing: over.anti_aliasing.or(base.anti_aliasing),
             vsync: over.vsync.or(base.vsync),
+            auto_exposure: over.auto_exposure.or(base.auto_exposure),
             frame_limit: over.frame_limit.or(base.frame_limit),
             stutter_fix: over.stutter_fix.or(base.stutter_fix),
             rumble: over.rumble.or(base.rumble),
@@ -662,6 +672,10 @@ impl Settings {
 
     pub fn effective_vsync(&self) -> bool {
         self.vsync.unwrap_or(true)
+    }
+
+    pub fn effective_auto_exposure(&self) -> bool {
+        self.auto_exposure.unwrap_or(true)
     }
 
     pub fn effective_frame_limit(&self) -> FrameLimit {
@@ -745,6 +759,7 @@ mod tests {
         assert_eq!(settings.effective_resolution(None), (1920, 1080));
         assert_eq!(settings.effective_quality(), Quality::High);
         assert!(settings.effective_vsync());
+        assert!(settings.effective_auto_exposure());
         assert_eq!(settings.effective_frame_limit(), FrameLimit::Fps60);
         assert!(settings.effective_stutter_fix());
         assert_eq!(settings.effective_language(), "English");
@@ -813,6 +828,7 @@ mod tests {
             &["--frame-limit", "7"][..],
             &["--language", "Klingon"],
             &["--vsync", "maybe"],
+            &["--auto-exposure", "maybe"],
             &["--stutter-fix", "sometimes"],
             &["--quality", "insane"],
             &["--resolution", "100x100"],
