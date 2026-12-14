@@ -15,10 +15,17 @@ body:
     attributes:
       label: SHA-256
       description: |
-        The SHA-256 the launcher showed, and which file it was (SEGA Rally.exe or
-        SEGA Rally_SSE1.exe); launcher.log has a line for each. A SHA-256 is 64 characters,
-        digits 0-9 and letters a-f. Or run `sha256sum "SEGA Rally.exe"` (Linux) or
-        `certutil -hashfile "SEGA Rally.exe" SHA256` (Windows).
+        Only the code goes here: put everything else in the fields below. A SHA-256 is
+        64 characters, digits 0-9 and letters a-f. Give one for each file the launcher
+        did not know (SEGA Rally.exe, SEGA Rally_SSE1.exe), with its name. To find it:
+        - the launcher's red message under the game folder shows it;
+        - or run `SRRLauncher --check`: it shows the same message and writes a line for
+          each file to launcher.log (Windows: %LOCALAPPDATA%\SRRLauncher\launcher.log; under
+          Wine or Proton inside the prefix, ~/.local/share/srr-launcher/prefix for srr-play
+          and the AppImage);
+        - or, in the game's install folder, run `certutil -hashfile "SEGA Rally.exe" SHA256`
+          (Windows) or `sha256sum "SEGA Rally.exe"` (Linux), and the same for
+          SEGA Rally_SSE1.exe.
       render: text
     validations:
       required: true
@@ -44,7 +51,8 @@ body:
     id: details
     attributes:
       label: Version, language and patches
-      description: e.g. "v4.0.6.0, English, no patches".
+      description: >-
+        e.g. "v4.0.6.0, English, no patches", or "retail DVD, official patch not installed".
   - type: input
     id: version
     attributes:

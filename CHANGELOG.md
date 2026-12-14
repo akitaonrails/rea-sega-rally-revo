@@ -17,6 +17,12 @@
 ### Changed
 
 - Updated bundled Linux DXVK (`x32/d3d9.dll`) from `v3.2` to `v3.2.1`, a bug-fix release (a D3D9 regression that broke some games' launchers, a shader-compiler lock-up, a Turnip crash workaround) ([#12](https://github.com/akitaonrails/rea-sega-rally-revo/issues/12)). Linux runtimes made with v3.2 get the new `d3d9.dll` at the next start.
+- The unknown-edition issue form says where to find the SHA-256 (the
+  window's message, `SRRLauncher --check` and launcher.log, or
+  `certutil`/`sha256sum`) and to keep other text out of that field
+  ([#11](https://github.com/akitaonrails/rea-sega-rally-revo/issues/11)).
+- `docs/RESEARCH.md` records how the game reads wheels and pedals
+  ([#11](https://github.com/akitaonrails/rea-sega-rally-revo/issues/11)).
 
 ## v0.6.4 - 2026-12-04
 

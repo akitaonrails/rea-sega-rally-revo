@@ -539,6 +539,67 @@ goes back to unset. Verified statically end to end; the one live check —
 a race with a pad after the flip — still needs a pad connected to the
 test box (none was, 2026-11-05).
 
+## Wheels and pedals (issue #11, 2026-12-14)
+
+A player with a Logitech G29 on Windows could steer but not get usable
+pedals: with separate pedals the car accelerated by itself and pressing
+the accelerator stopped it. What the game and its settings tool do,
+read statically from the clean `SEGA Rally_SSE1.exe` (objdump/rizin) and
+`SEGARallyLauncher.exe` (ilspycmd); nothing was run with a wheel.
+
+- **Bindings are half-axes.** The settings tool's `eInput` enum is
+  X+, X-, Y+, Y-, Z+, Z-, Rx±, Ry±, Rz±, Slider± (0..13), POV up/down/
+  left/right (14..17), buttons from 18; the eleven `Mapping` bindings
+  (Accelerate, Brake, Handbrake, ..., SteerLeft, SteerRight) each hold
+  one of them (the tool's defaults, also `gamecfg::SEED_MAPPING`:
+  Accelerate POV up, Brake POV down, steering X-/X+, gears Y+/Y-).
+- **The tool binds the first movement it sees.** While "press a
+  control" waits, any change of an axis returns the half the axis is in
+  *now* (centre 32767 of 0..65535, 5000 dead zone,
+  `ControllerOptionsControl.IsAxisPositive`). A pedal that rests at one
+  end is already in that half when it starts to move, so pressing it
+  binds the half it rests in.
+- **The game reads every axis as two halves from the centre.** It sets
+  every axis to -32767..32767 (`DIPROP_RANGE` by ID, `0x579f3c`), reads
+  `DIJOYSTATE2` (`GetDeviceState(0x110)`, `0x57a36e`) and turns each
+  axis into two 0..255 values, one per half, measured from 0
+  (`0x57a3dc..0x57aa19`; byte index = the `eInput` number): with the
+  per-device flag `+0x78` clear (the default, `0x57a07c`)
+  `|v| x 255/32767.5`, else a 10000 dead zone and `(|v|-10000) x
+  255/22767.5`. So a pedal resting at one end, bound to the half it rests
+  in, reads full when released and 0 from mid-travel on: the reported
+  "accelerates by itself"; bound to the other half it works only over the
+  second half of its travel. A pedal axis centred at rest (Logitech
+  "combined pedals") is the shape the game expects.
+- **Custom bindings are per device.** `Mapping` carries the device's
+  instance GUID; the game applies the bindings only to the device with
+  that GUID (`0x66e349` compares 16 bytes with `0x785afc`; a mismatch
+  returns -1 before `0x66df20` applies them), else it uses built-in tables (`0x724de8`/`0x724f50`, layout 1/2, 89 actions; not
+  decoded).
+- **The game knows wheels.** It reads the device subtype
+  (`DIDEVICEINSTANCE.dwDevType`, `0x57a0fe`): only
+  `DI8DEVTYPEDRIVING_DUALPEDALS` sets the device's "supports wheel" flag
+  (`+0x2c`, `0x57a147`; `COMBINEDPEDALS` clears it), which
+  `DoesDeviceSupportWheel` (`0x57a1e0`) returns to the player setup
+  (`0x5b0e9c`) and the force-feedback setup (`0x66eb89`). What changes in
+  wheel mode was not traced.
+
+**The SDK's virtual wheel would fit** (`rea-launcher-dinput`: Y is
+throttle minus brake, centred, throttle towards the maximum; X steering;
+`DUALPEDALS`): bound Accelerate = Y+ and Brake = Y-, both pedals get
+their whole travel whatever the wheel's pedal mode. **Not done
+(2026-12-14)**, for three reasons: the launcher would have to write the
+virtual wheel's GUID and those two bindings into `[GameController]
+Mapping`, which the AGENTS.md rule keeps as the player's except for the
+vibration field (an owner decision is needed); the launcher is on SDK
+v0.7.0 and the layer needs v0.13 or later (the CMR and OutRun launchers
+are on v0.13.0); and the siblings' Wheel tab (lock, calibration) is a
+settings-window change. Without the layer, the advice is Logitech's
+"combined pedals" mode, then binding each pedal in the SEGA tool by
+pressing it from rest, so the brake and the accelerator take opposite
+halves of one centred axis (the price: both pedals at once cancel out).
+Not verified with a real wheel.
+
 ## Community fixes: licence and maintenance
 
 | Project | What it fixes | Licence | Maintained | Decision |
