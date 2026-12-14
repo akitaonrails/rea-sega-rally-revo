@@ -812,3 +812,34 @@ Live Tropical 1 findings and A/B verification:
 
 Pending: native Windows 10/11 verification on uncapped high-refresh
 displays.
+
+## 2026-12-14 - The virtual wheel and the game's `Mapping` (issue #11)
+
+Headless in the `gaming` distrobox: this branch's release `SRRLauncher.exe`,
+`rea_close_hook.dll` and `rea_dinput.dll` (SDK v0.15.0, `packaging/build-dlls.sh`),
+DXVK 3.2.1 (the pinned tarball, SHA-256 checked), Wine in a **new**
+prefix under `.work/`, `env -i` with a private `XDG_RUNTIME_DIR` (no
+audio or display of the desktop), `gamescope --backend headless`
+1280x720, the owner's full rip as `D:\` (both exe SHA-256 identical
+before and after). No wheel attached; `--wheel on` shows the game the
+virtual wheel anyway. The player's `config.ini` was a hand-made one in
+the game's format (CRLF, a pad GUID and bindings).
+
+| Run | Result |
+| --- | --- |
+| `--setup --linux --wheel on --wheel-log on` | VERIFIED: `config.ini.srr-backup` = the player's file byte for byte; `Mapping` = `0001000200010001` + `7265615f-7768-6565-6c00-000000000001` + `0001` (feedback on) + the generic bindings; every other line (CRLF, `[Audio]`, `[GameController] GUID`) unchanged; both runtime exes import `rea_close_hook.dll, rea_dinput.dll`; the runtime `rea_wheel.ini` holds `mode = on`, `lock = 270`, `ffb_strength = 50` |
+| Play, `--no-window --linux --wheel on --wheel-log on` (75 s, launcher started the game) | VERIFIED: `launcher.log` "Mapping: the virtual wheel's, already there", game env `REA_WHEEL_MODE=on`; DXVK started; `rea_wheel.log`: the layer read its settings, the game listed controllers, `CreateDevice: the virtual wheel`, `SetDataFormat` (272 bytes), `SetCooperativeLevel 0x6`, `Acquire: 0x0` |
+| Control: the same runtime exe started directly with the player's pad `Mapping` | the game creates and acquires "rea wheel" too (it opens the attached controllers whatever `Mapping` says), so `CreateDevice` alone does not show the binding |
+| The runtime exe directly, `WINEDEBUG=+profile`, the launcher's `config.ini` | VERIFIED: the game's `GetPrivateProfileString("GameController", "Mapping")` returns the launcher's value, 100 characters (the length `0x589cd0` requires); `config.ini` is not written back by the game |
+| `--setup --linux --wheel off` on a runtime whose `Owned` record never saw the player's value | VERIFIED: "Mapping: the player's own controller, back" (from the backup), `config.ini` = the player's file byte for byte, backup kept; no `rea_dinput.dll` in either runtime exe's imports |
+| Settings window, Wheel tab (`--settings`, XTest click) | captured as `docs/images/launcher-wheel.jpg` (880x640) |
+
+`SRR_GAME_DIR=… cargo test --test hook_real_game`: the layer's import goes
+in after the close hook on both real exes after every patch set, once,
+idempotent, the game's imports kept.
+
+Not verified: a real wheel (a G29 or any other), the bindings in a race
+(steering, pedals, gears, buttons), the game's force-feedback effects on
+the wheel (it makes them in a race), native Windows, and Auto mode with a
+wheel attached (the layer's test-only `fake = wheel` was not used:
+`--wheel on` covered the game's side).

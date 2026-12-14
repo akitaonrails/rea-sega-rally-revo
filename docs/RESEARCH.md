@@ -584,21 +584,52 @@ read statically from the clean `SEGA Rally_SSE1.exe` (objdump/rizin) and
   (`0x5b0e9c`) and the force-feedback setup (`0x66eb89`). What changes in
   wheel mode was not traced.
 
-**The SDK's virtual wheel would fit** (`rea-launcher-dinput`: Y is
-throttle minus brake, centred, throttle towards the maximum; X steering;
-`DUALPEDALS`): bound Accelerate = Y+ and Brake = Y-, both pedals get
-their whole travel whatever the wheel's pedal mode. **Not done
-(2026-12-14)**, for three reasons: the launcher would have to write the
-virtual wheel's GUID and those two bindings into `[GameController]
-Mapping`, which the AGENTS.md rule keeps as the player's except for the
-vibration field (an owner decision is needed); the launcher is on SDK
-v0.7.0 and the layer needs v0.13 or later (the CMR and OutRun launchers
-are on v0.13.0); and the siblings' Wheel tab (lock, calibration) is a
-settings-window change. Without the layer, the advice is Logitech's
-"combined pedals" mode, then binding each pedal in the SEGA tool by
-pressing it from rest, so the brake and the accelerator take opposite
-halves of one centred axis (the price: both pedals at once cancel out).
-Not verified with a real wheel.
+- **How `Mapping` is read** (`0x589cd0`, `GetPrivateProfileStringA`):
+  the value must be exactly 100 characters, read as hex pairs (`0x589b30`:
+  `0-9`, `A-F`, `a-f`, anything else 0), each 16-bit field high byte
+  first. Chars 0..12: version and layout words; 12..16: vibration (the
+  `rumble` option); 16..52: the device's instance GUID as Windows prints
+  it without braces (`0x589bf0`: Data1-3 little-endian); 52..56: the
+  force-feedback switch (`0x785b0c` after the copy at `0x66e294`: 0 calls
+  `0x58b320`, which turns feedback off, and `0x66e744` makes no effects);
+  56..100: the eleven bindings. `gamecfg::parse_mapping` mirrors this.
+  `[GameController] GUID` is never read by the game; the GUID `0x589e60`
+  reads is `[Audio] DriverGUID`. Device type byte 0 (DirectInput) takes
+  the GUID compare at `0x66e349`; type 3 is the vibration path
+  (`0x66e2f8`).
+
+**Done (owner decision 2026-12-14): the SDK's virtual wheel.**
+`rea-launcher-dinput` (SDK v0.15.0) shows the game one wheel, "rea wheel"
+(`1209:5245`, instance GUID `7265615f-7768-6565-6c00-000000000001`):
+X steering, Y throttle minus brake (centred, throttle towards the
+maximum), `DUALPEDALS`. While it is shown the launcher writes
+`Mapping` = the player's version and layout words, the vibration field
+(the `rumble` option, or the player's), the wheel's GUID, feedback on
+unless the strength is 0, and Accelerate = Y+, Brake = Y-, SteerLeft =
+X-, SteerRight = X+, gears on the wheel's paddles (`known::lookup`,
+else buttons 0/1) and the other actions on face buttons
+(`wheel::bindings`). With separate pedal axes (a G29's default
+"separate pedals" mode, or pedals on their own USB) both pedals get their
+whole travel; the vendor's combined-pedals mode was not tried with the
+layer. Both at once cancel out (one axis), a limit of
+the game's half-axis model. The player's `config.ini` is backed up once
+(`config.ini.srr-backup`) and their line comes back on a start without
+the wheel.
+
+Steering lock: 270° by default (the SDK's default). The game has no lock
+setting of its own and reads steering as two halves of one axis; it was
+made for the console wheel of its time (the Xbox 360 Wireless Racing
+Wheel, 270°), so 270° matches the handling it was tuned for. Players can
+pick 180..900° or full in the Wheel tab.
+
+Force feedback: Steam players report that the 2007 settings tool's
+force-feedback box crashed the game on Windows 10; with the strength at 0
+the launcher writes feedback off, the game's own switch.
+
+Headless check (2026-12-14, `docs/RUNTIME_NOTES.md`): the game, given the
+launcher's `config.ini`, reads `[GameController] Mapping` and gets the
+launcher's 100-character value; it creates and acquires "rea wheel".
+Not verified with a real wheel, and the bindings in a race not driven.
 
 ## Community fixes: licence and maintenance
 

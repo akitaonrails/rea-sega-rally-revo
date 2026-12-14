@@ -52,6 +52,20 @@ as `distrobox enter gaming -- sh -c 'cd /absolute/path && …'`.
   patches** (owner decision): `display_mode = borderless` and `keys` apply
   to it as to the SSE1 exe. They touch window and input code only, never
   the bytes that make it a NoDVD build.
+- **2026-12-14 — the launcher writes the virtual wheel into the game's
+  `Mapping`** (issue #11). While a start shows the game the SDK's virtual
+  wheel (`crate::wheel::decide`), `[GameController] Mapping` gets the
+  wheel's instance GUID (`wheel::VIRTUAL_GUID`), the game's feedback
+  field (on unless the FFB strength is 0) and the eleven bindings
+  (`wheel::bindings`), through `ini::set_owned`. Before the first such
+  write the player's `config.ini` is copied to `config.ini.srr-backup`
+  next to it (`gamecfg::backup`, never replaced). A start without the
+  wheel releases the value (the player's comes back); when the record is
+  lost and the file still binds the wheel, the backup's `Mapping` is put
+  back. `[GameController] GUID` and `[Audio]` stay the player's; the game
+  folder is never touched. The layer is imported into the runtime exes
+  only while the wheel is shown, so with Off (or Auto and no wheel) the
+  runtime exes are what v0.7.0 made.
 - **2026-11-02 — DirectX 9 files: one button instead of winetricks.** The
   DirectX End-User Runtime's licence does not let us bundle its DLLs
   (`docs/RESEARCH.md`), so the window downloads Microsoft's package on
@@ -101,11 +115,13 @@ as `distrobox enter gaming -- sh -c 'cd /absolute/path && …'`.
   carry them over.
 - `config.ini` is seeded complete only when missing; afterwards only the
   keys of options set in `launcher.cfg` are written (`ini::Owned`). Never
-  rewrite `[Audio]`. In `[GameController]` the only thing the launcher
-  ever touches is the vibration field (chars 12–16) of `Mapping` — the
-  `rumble` option owns exactly those four characters; the pad GUID,
-  layout and the eleven button bindings are the player's, kept
-  character for character, with `Owned` release semantics. The save
+  rewrite `[Audio]`. In `[GameController]` the launcher touches only
+  `Mapping`: with a pad, only its vibration field (chars 12–16, the
+  `rumble` option); the pad GUID, layout and the eleven button bindings
+  are the player's, kept character for character, with `Owned` release
+  semantics. While the game sees the virtual wheel, the whole `Mapping`
+  is the wheel's (owner decision 2026-12-14 above; the format is in
+  `gamecfg::parse_mapping` and `docs/RESEARCH.md`). The save
   files (`SEGA Rally.dat`, `SR_RANKTABLES.DAT`) are the game's: never
   seeded, never deleted (only the empty seeds of earlier releases are
   removed, see the owner decision).

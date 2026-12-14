@@ -33,13 +33,14 @@ loading wait is cut out).*
 | On Windows the race hitches about once a second | With the stutter fix, gives the game's simulation thread the 1 ms timer it needs (Windows 10 2004+ no longer lends it one) |
 | Frame pacing is uneven | Caps the frame rate at 60 fps, or 120 or off for high-refresh screens (Linux, Wine and Proton) |
 | Bright sky or white clouds darken the 3D track and cockpit for several seconds | Optional `Auto-exposure = Off` keeps each course's un-dimmed 3D brightness steady (clean `SEGA Rally_SSE1.exe`) |
+| A steering wheel needs binding by hand in the 2007 settings tool, which misbehaves under Wine, and the game can't use pedals on their own USB device | Shows the game one wheel made from your wheel and pedals, with the steering lock you pick, and sets the game's controls for it (see [Wheels](#wheels)) |
 | Community fixes overwrite your install | Everything happens in a private copy; your game folder is only read |
 
 ## Screenshots
 
-| Play | Picture | Controls |
-| --- | --- | --- |
-| ![The Play tab with the game folder found (both v4.0.6.0 executables), the four looks and the stutter fix](docs/images/launcher-play.jpg) | ![The Picture tab: resolution chips, display mode, quality, vsync, anti-aliasing and auto-exposure](docs/images/launcher-picture.jpg) | ![The Controls tab: pad status, the force-feedback warning and the Test rumble button](docs/images/launcher-controls.jpg) |
+| Play | Picture | Controls | Wheel |
+| --- | --- | --- | --- |
+| ![The Play tab with the game folder found (both v4.0.6.0 executables), the four looks and the stutter fix](docs/images/launcher-play.jpg) | ![The Picture tab: resolution chips, display mode, quality, vsync, anti-aliasing and auto-exposure](docs/images/launcher-picture.jpg) | ![The Controls tab: pad status, the force-feedback warning and the Test rumble button](docs/images/launcher-controls.jpg) | ![The Wheel tab: wheel support Auto, On or Off, the wheel and pedal pickers and the live check](docs/images/launcher-wheel.jpg) |
 
 ## What you need
 
@@ -75,7 +76,7 @@ Download from the [latest release](https://github.com/akitaonrails/rea-sega-rall
 ### Windows
 
 1. Unzip `SRRLauncher-<version>.zip` anywhere outside the game folder.
-   Keep `rea_close_hook.dll` next to `SRRLauncher.exe`.
+   Keep `rea_close_hook.dll` and `rea_dinput.dll` next to `SRRLauncher.exe`.
 2. Run `SRRLauncher.exe`. It needs no administrator rights.
 
 The launcher is not signed, so the first start from a downloaded zip may
@@ -149,7 +150,8 @@ resolution (with the size and aspect the game will run at), the display
 mode, the quality, vsync, anti-aliasing and auto-exposure; changing
 resolution, quality or vsync turns the look into **Custom**. **Controls** shows the connected Xbox-style pads, the
 pad-rumble switch, a **Test rumble** button, which only checks that the
-pad accepts rumble, and your keyboard keys.
+pad accepts rumble, and your keyboard keys. **Wheel** sets up a steering
+wheel and pedals (see [Wheels](#wheels)).
 
 | Look | Resolution | Quality | Vsync | When to pick it |
 | --- | --- | --- | --- | --- |
@@ -176,6 +178,75 @@ The game vibrates the pad in races — that is its own default. The
 rumble annoys you); your pad and its bindings are kept. Windows 10 crash
 reports exist for the 2007 settings tool's force-feedback box, so turn
 rumble off if the game crashes with it on.
+
+## Wheels
+
+The game reads DirectInput wheels, but only after they are bound in the
+settings tool that came with it, and it can't use pedals on their own USB
+device beside the wheel. The launcher's copy of the game loads
+`rea_dinput.dll`, which shows the game **one wheel, "rea wheel"**, made
+from your wheel and your pedals:
+
+- the steering after the **steering lock** you pick (270° by default:
+  the game has no lock setting of its own, and the console wheel it was
+  made for turned 270°);
+- accelerator and brake from pedals in the wheel base or on their own USB;
+- the wheel's buttons, then the pedals';
+- force feedback from the game, sent to your wheel at your strength.
+
+**Setup:** plug the wheel and pedals in, open the **Wheel** tab and check
+the **Live check**: turn the wheel, press each pedal. If a pedal reads
+wrong, press **Calibrate pedals** and follow the steps. Then Play. With
+**Wheel support** on Auto, when a wheel is plugged in as you press Play
+the launcher writes the game's controls for "rea wheel" into its
+`config.ini` (the `[GameController] Mapping` line), so there is nothing to
+bind in the game:
+
+| Action | Logitech G29, G920, G923 | Fanatec | Other wheels |
+| --- | --- | --- | --- |
+| Steer | the wheel | the wheel | the wheel |
+| Accelerate, brake | the pedals | the pedals | the pedals |
+| Shift up, shift down | the paddles (buttons 5, 6) | buttons 1, 2 (the paddles) | buttons 1, 2 |
+| Handbrake | button 1 | button 4 | button 3 |
+| Change camera | button 4 | button 3 | button 4 |
+| Look back | button 3 | button 5 | button 5 |
+| Driver names | button 2 | button 9 | button 7 |
+| Pause | button 10 | button 10 | button 8 |
+
+Buttons are counted from 1, as Windows' Game Controllers panel counts
+them (Linux tools such as `evtest` count from 0).
+
+- **Your own controls come back.** Before it first writes the wheel's
+  controls, the launcher keeps a copy of your `config.ini` next to it
+  (`config.ini.srr-backup`, never replaced). Play without the wheel (Auto
+  with no wheel plugged in, or Off) and the launcher puts your own
+  controller line back, from its record or from that copy.
+- **Both pedals at once cancel out.** The game reads accelerator and brake
+  as the two halves of one axis, so pressing both is like pressing
+  neither (no left-foot braking).
+- **Steering lock:** set it in the Wheel tab, and leave your wheel's own
+  software (G HUB, Fanatec's driver) at its full rotation; setting both
+  makes the lock smaller than you chose.
+- **Force feedback:** the tab's **Strength** scales what the game sends;
+  0 turns the game's force feedback off in its controls too. Windows 10
+  crash reports exist for the 2007 settings tool's force-feedback box: if
+  the game crashes with force feedback on, set the strength to 0.
+- **Wheels in Xbox mode** (G920/G923 Xbox): in Xbox mode the wheel looks
+  like a pad; switch it to its PC mode in the vendor software.
+- **Off:** set **Wheel support** to Off (or `--wheel off`) and the game
+  sees your controllers as they are, with your own bindings.
+
+Limits: with Auto the wheel must be plugged in when you press Play; one
+wheel, for player 1; changes you make to the controls in the game's own
+menus last until the next start with the wheel.
+
+**Not tried on a real wheel yet.** The launcher's writing of the game's
+controls and the game reading them were checked with the real game and no
+wheel (see [docs/RUNTIME_NOTES.md](docs/RUNTIME_NOTES.md)). If your wheel
+misbehaves, set `wheel_log = on` in `launcher.cfg`, play once, and
+[open an issue](https://github.com/akitaonrails/rea-sega-rally-revo/issues/new?template=bug-report.yml)
+with your wheel and pedals' models, `launcher.log` and `rea_wheel.log`
+from the launcher's copy of the game.
 
 ## Keyboard
 
@@ -308,8 +379,10 @@ A `launcher.cfg` next to `SRRLauncher.exe` is used instead of the one in
 Steam's `compatdata/<appid>/pfx` prefix.
 
 The launcher creates the saves only when they are missing and never
-deletes them. In an existing `config.ini` it leaves the audio and
-controller settings alone.
+deletes them. In an existing `config.ini` it leaves the audio settings
+alone, and changes the controller line only while the game sees the
+wheel (after keeping `config.ini.srr-backup` next to it) or for the pad
+rumble switch; see [Wheels](#wheels).
 
 Registry entries the launcher writes:
 
@@ -344,6 +417,12 @@ Registry entries the launcher writes:
   language lives in `HKCU\Software\Sega\SEGA Rally`, your own part of the
   registry, so no administrator rights are needed; if Windows refuses even
   that, the message names the value that failed.
+- **The launcher says "Not ready to play" about `rea_dinput.dll`**: keep
+  it next to `SRRLauncher.exe` (it is in the zip), or set **Wheel
+  support** to Off to play without the wheel.
+- **The wheel does nothing in the game**: check the Wheel tab's **Live
+  check**, and that the wheel was plugged in before you pressed Play
+  (`launcher.log` says "the game sees the virtual wheel").
 - **"Sega Rally Revo is already running from this launcher"**: the game
   from an earlier start is still running. Quit it first.
 - **Anything else**: run `SRRLauncher --check`, then open an issue with the
@@ -361,7 +440,8 @@ Registry entries the launcher writes:
   the DirectX 9 download), the Steam Deck in Game Mode, Steam's Proton
   running `SRRLauncher.exe`, the ultra-wide aspect fix on a real 21:9
   or 32:9 screen, borderless mode on native Windows (tested under Wine
-  and DXVK), and changed keys with a pad connected at the same time. See [docs/RUNTIME_NOTES.md](docs/RUNTIME_NOTES.md).
+  and DXVK), changed keys with a pad connected at the same time, and any real
+  steering wheel (Wheels). See [docs/RUNTIME_NOTES.md](docs/RUNTIME_NOTES.md).
 
 ## Uninstall
 

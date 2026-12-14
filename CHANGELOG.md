@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+### Added
+
+- **Steering wheels (Wheel tab, `wheel*` options / `--wheel*`)**: the
+  private copy of the game loads the SDK's `rea_dinput.dll`, which shows
+  the game one wheel, "rea wheel", made from your wheel and your pedals
+  (pedals on their own USB too), with a steering lock (270° by default),
+  deadzone, curve, pedal inversion and calibration, force-feedback
+  strength and direction, and a log. With **Wheel support** on Auto (the
+  default) it does this when a wheel is plugged in as you press Play; On
+  always, Off never
+  ([#11](https://github.com/akitaonrails/rea-sega-rally-revo/issues/11)).
+- While the game sees that wheel, the launcher writes its controls into
+  `config.ini`'s `[GameController] Mapping`: the wheel's GUID, steering
+  on the wheel, accelerator and brake on the pedals, gears on the
+  paddles, and handbrake, camera, look back, driver names and pause on
+  buttons chosen for Logitech, Fanatec or other wheels; the game's force
+  feedback follows the strength (0 turns it off). Before the first such
+  write it keeps `config.ini.srr-backup` next to the file (never
+  replaced), and a start without the wheel puts the player's own line
+  back. Owner decision 2026-12-14.
+
+### Changed
+
+- Updated rea-launcher-sdk from v0.7.0 to v0.15.0 (the wheel layer and
+  Wheel tab; nothing else changes for players).
+- The zip and the AppImage carry `rea_dinput.dll` beside
+  `rea_close_hook.dll`; both are built by `packaging/build-dlls.sh`.
+
 ## v0.7.0 - 2026-12-14
 
 ### Added
