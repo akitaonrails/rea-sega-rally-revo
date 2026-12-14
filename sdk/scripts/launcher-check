@@ -39,7 +39,7 @@ OWN_WINDOW_API='rea_launcher_win32::instance::Window::Own'
 # Golden snapshots with the crate version masked.
 SNAPSHOT_API='rea_launcher::snapshot rea_launcher::snapshots rea_launcher::testing'
 # A native Linux launcher's errors in a message window.
-NATIVE_REPORT_API='rea_launcher_ui::report::fatal'
+NATIVE_REPORT_API='rea_launcher_ui::report::fatal rea_launcher_ui::hub::fatal'
 # Linux pads in a native window; GLX on a fresh prefix.
 JOYSTICK_API='rea_launcher_ui::pad::joystick::Joysticks'
 GLX_API='rea_launcher_win32::gpu::prefer_glx_or_restart'
@@ -52,10 +52,15 @@ USAGE_API_SINCE='v0.4.2'
 # Version info, icon and manifest in the exe; editing the runtime copy's
 # imports instead of injecting into the running game.
 RESOURCES_API='rea_launcher_build::Resources'
-IMPORT_API='rea_launcher::pe::edit::add_import rea_close_hook::import_into'
+IMPORT_API='rea_launcher::pe::edit::add_import rea_close_hook::import_into rea_dinput::import_into'
 AV_API_SINCE='v0.4.3'
 # The game's HKLM key answered from HKCU, instead of the VirtualStore.
 REGISTRY_API='rea_close_hook::registry'
+# In-game DLLs with their own panic guard (it works only when they are
+# built to unwind). The close hook has none: building it to unwind gains
+# nothing yet.
+DLL_CRATES='rea-launcher-dinput'
+DLL_UNWIND_SINCE='v0.9.0'
 WAIVERS_FILE='.rea-check-waivers'
 
 RULES='snapshots snapshot-version snapshot-helper audience instance instance-unix
@@ -65,7 +70,7 @@ readme-versions agents-pointer agents-duplicate sdk-workflows sdk-tag lld
 wine-tests look-flag look-sizes option-tests quit-paths issue-unknown-edition
 issue-bug-report sdk-update windows-subsystem bad-command-line action-flags exe-resources
 remote-injection release-notes watch-pins unwatched-pins innoextract process-listing
-real-game-gated drm-exception virtual-store waivers'
+real-game-gated drm-exception virtual-store dll-unwind waivers'
 
 # rule ID: sets SEV (error|warn), SINCE (SDK tag or empty), FIX and WHY.
 rule() {
@@ -94,7 +99,7 @@ rule() {
       FIX="find the window with $OWN_WINDOW_API(TITLE) (running.second_start(action, Window::Own(TITLE)))" ;;
     native-report) SEV=error SINCE=$NEW_API_SINCE
       WHY='A native Linux launcher double-clicked with a missing or unknown game printed to stderr and exited: the player saw nothing (DiRT Rally).'
-      FIX="show errors before the window with $NATIVE_REPORT_API (the unknown-edition form as its link)" ;;
+      FIX="show errors before the window with rea_launcher_ui::report::fatal, or rea_launcher_ui::hub::fatal in a hub launcher (the unknown-edition form as its link)" ;;
     native-pad) SEV=warn SINCE=$NEW_API_SINCE
       WHY='The SDK reads Linux pads for native windows; a local /dev/input/js reader is a copy to keep in step.'
       FIX="use $JOYSTICK_API and feed its buttons() to PadNav" ;;
@@ -173,6 +178,9 @@ rule() {
     action-flags) SEV=error SINCE=$USAGE_API_SINCE
       WHY='An action flag (--check, --setup, --download-*) that finds the window open must be refused with exit 5, never answered by bringing the window forward with exit 0: SRR'"'"'s --setup did nothing and reported success.'
       FIX="pass $ACTION_API(&args, &[own actions]) as the action argument of second_start / SecondStart::decide, and take the instance for --check too" ;;
+    dll-unwind) SEV=error SINCE=$DLL_UNWIND_SINCE
+      WHY='The in-game wheel layer (rea_dinput.dll) runs inside the game and catches its own panics, turning them into an error code for one call. Built with a launcher'"'"'s release profile (panic = "abort") any panic in it ends the game instead.'
+      FIX='add [profile.dll] (inherits = "release", panic = "unwind") to the workspace Cargo.toml and build the DLL with it: cargo build --profile dll --lib -p <launcher> -p rea-launcher-dinput --features layer-dlls --target i686-pc-windows-gnu (add -p rea-launcher-close-hook to build both; the DLLs land in target/<triple>/dll/; rea-launcher-dinput README, "Ship and enable it")' ;;
     exe-resources) SEV=error SINCE=$AV_API_SINCE
       WHY='An executable with no name, version, publisher or icon is one of the signals antivirus heuristics weigh; a player'"'"'s antivirus flagged CMRLauncher 0.9.0, which had none (Quiver feedback, 2026-11-04).'
       FIX="add a build.rs calling $RESOURCES_API::new(name, description).company(..).file_name(\"X.exe\").icon(\"../../packaging/appimage/<id>-launcher.png\").embed() and rea-launcher-build in [build-dependencies] (templates/launcher has it)" ;;
@@ -183,11 +191,11 @@ rule() {
       WHY='launcher-release takes the release notes from the CHANGELOG section of the tag. notes: generate replaces them with GitHub'"'"'s commit list, and CMR4 v0.4.0 went out with only a "Full Changelog" link.'
       FIX='remove notes: generate from the launcher-release call in build.yml; keep a "## [X.Y.Z]" CHANGELOG section per release' ;;
     watch-pins) SEV=error
-      WHY='The weekly upstream watch compares the checksum of the file the latest release uploads with the pin. A pin of anything else (a commit or tag archive of the same release) never matches, so the watch reported CMR3'"'"'s vkBasalt 0.3.2.10 as an update to itself every week.'
-      FIX='pin the file the release uploads (https://github.com/OWNER/REPO/releases/download/TAG/FILE), or take the component out of the watch list when its releases upload nothing (sdk/docs/playbooks/community-components.md)' ;;
+      WHY='The weekly upstream watch compares the checksum of the first release asset matching the pattern with the pin. A pin of a commit or tag archive never matches (CMR3'"'"'s vkBasalt 0.3.2.10), a pattern that omits the pinned file'"'"'s platform or architecture token matches another platform'"'"'s upload first (CMR4'"'"'s innoextract matched Linux, Initial D'"'"'s flycast-win matched macOS), and a pattern that names the pinned version matches nothing once the next version ships (Wangan'"'"'s pcsx2x6-v0.2.22).'
+      FIX='pin the file the release uploads (https://github.com/OWNER/REPO/releases/download/TAG/FILE) and give packaging/upstream-watch.txt a pattern that matches the pinned filename while keeping its platform/architecture tokens and leaving out its version (e.g. innoextract-*-windows.zip, flycast-win64-*.zip)' ;;
     unwatched-pins) SEV=warn
       WHY='A pinned component nobody watches falls behind silently: CMR4 still bundles Xidi 4.3.1 while Xidi 5 changed its files and settings, and only CMR3, which runs the watch, heard of it.'
-      FIX='add the component to packaging/upstream-watch.txt (name owner/repo asset-prefix) and call the SDK upstream-watch.yml from .github/workflows/watch-upstream.yml (templates/launcher has both)' ;;
+      FIX='add the component to packaging/upstream-watch.txt (name owner/repo asset, where asset is a prefix or a * pattern) and call the SDK upstream-watch.yml from .github/workflows/watch-upstream.yml (templates/launcher has both)' ;;
     innoextract) SEV=error
       WHY='A launcher that unpacks a game'"'"'s installer runs the bundled innoextract.exe (docs/playbooks/installers.md). Without its pins the package ships without it (or with an unverified copy), and without a THIRD_PARTY.md entry its zlib licence and the Boost, liblzma and libstdc++ texts go uncredited.'
       FIX='add the two pin lines (innoextract and innoextract-exe; sdk/packaging/innoextract.sh innoextract_pins prints them) to packaging/third-party.txt, bundle it with innoextract_bundle, and list innoextract 1.9 with its licences in THIRD_PARTY.md' ;;
@@ -689,6 +697,29 @@ if [ -s "$T/win-targets" ]; then
   fi
 fi
 
+# --- in-game DLLs: built to unwind ------------------------------------------------------------------
+dll_pattern=$(printf '%s\n' $DLL_CRATES | paste -sd'|' -)
+if grep -qE "^[ \t]*($dll_pattern)[ \t]*=" Cargo.toml crates/*/Cargo.toml 2>/dev/null; then
+  if ! awk '{ sub(/\r$/, "") } /^\[/ { p = ($0 == "[profile.dll]"); next }
+      p && /^[ \t]*panic[ \t]*=[ \t]*"unwind"/ { ok = 1 } END { exit !ok }' Cargo.toml; then
+    emit dll-unwind Cargo.toml "the in-game wheel layer has no [profile.dll] with panic = \"unwind\": a panic in it would end the game"
+  fi
+  # Each cargo build of a DLL crate, with up to three lines before it (a
+  # command broken over lines), must use the dll profile.
+  : > "$T/dll-builds"
+  for f in .github/workflows/*.yml packaging/*.sh scripts/*; do
+    [ -f "$f" ] || continue
+    awk -v f="$f" -v pat="(-p|--package)[ \t=]+($dll_pattern)([^a-z-]|$)" '
+      { sub(/\r$/, ""); w[NR % 4] = $0 }
+      $0 ~ pat { s = ""; for (i = NR - 3; i <= NR; i++) if (i > 0) s = s " " w[i % 4]
+        if (s ~ /cargo/) print f ":" NR " " (s ~ /--profile[ =]dll/ ? "ok" : "bad") }' "$f" >> "$T/dll-builds"
+  done
+  while read -r where verdict; do
+    [ "$verdict" = bad ] && emit dll-unwind "$where" "builds rea_dinput.dll without --profile dll"
+  done < "$T/dll-builds"
+  [ -s "$T/dll-builds" ] || emit dll-unwind Cargo.toml "nothing builds rea_dinput.dll (cargo build --profile dll)"
+fi
+
 # --- registry: never the VirtualStore ---------------------------------------------------------------
 grep -E 'machine_or_virtual_store[ \t]*\(' "$T/code.txt" \
   | grep -vE '^[^:]*:[0-9]+:[ \t]*(//|\*)' | head -n 1 | cut -d: -f1,2 > "$T/vstore"
@@ -721,17 +752,60 @@ for f in $WATCH_PINS packaging/third-party.txt packaging/*.pins; do [ -f "$f" ] 
 SELF=$(git config --get remote.origin.url 2>/dev/null | sed -n 's|.*github\.com[:/]\([^/]*/[^/]*\)$|\1|p' | sed 's/\.git$//')
 : > "$T/watched"
 if [ -n "$WATCH_LIST" ] && [ -f "$WATCH_LIST" ]; then
-  awk '{ sub(/\r$/, "") } !/^[ \t]*(#|$)/ { print FNR, $1, $2 }' "$WATCH_LIST" > "$T/watched"
-  while read -r n name repo; do
+  awk '{ sub(/\r$/, "") } !/^[ \t]*(#|$)/ { o = ""; for (i = 4; i <= NF; i++) o = o " " $i; print FNR, $1, $2, $3 o }' "$WATCH_LIST" > "$T/watched"
+  while read -r n name repo pat opts; do
+    set -f
+    for o in ${opts:-}; do
+      case $o in skip=?*) ;; *) emit watch-pins "$WATCH_LIST:$n" "$name: unknown option '$o' (the watch only knows skip=GLOB)" ;; esac
+    done
+    set +f
     pin=$(awk -v n="$name" '{ sub(/\r$/, "") } $1 == n { print FNR, $2; exit }' "$WATCH_PINS" 2>/dev/null)
     if [ -z "$pin" ]; then
       emit watch-pins "$WATCH_LIST:$n" "$name has no pin in $WATCH_PINS"
       continue
     fi
-    case ${pin#* } in
+    purl=${pin#* }
+    case $purl in
       "https://github.com/$repo/releases/download/"*) ;;
-      *) emit watch-pins "$WATCH_PINS:${pin%% *}" "$name is watched in $repo but pinned to ${pin#* }, not a file its releases upload, so the watch reports it as changed every week" ;;
+      *) emit watch-pins "$WATCH_PINS:${pin%% *}" "$name is watched in $repo but pinned to $purl, not a file its releases upload, so the watch reports it as changed every week"; continue ;;
     esac
+    asset=${purl##*/}
+    if [ -z "${pat:-}" ]; then
+      emit watch-pins "$WATCH_LIST:$n" "$name has no asset prefix or pattern"
+      continue
+    fi
+    pat_issue=$(awk -v a="$asset" -v p="$pat" 'BEGIN {
+      re = p
+      has_star = index(re, "*") > 0
+      gsub(/[.+?^${}()|\[\]\\]/, "\\\\&", re)
+      gsub(/\*/, ".*", re)
+      if (!has_star) re = re ".*"
+      if (a !~ ("^" re "$")) {
+        printf "pattern '\''%s'\'' does not match pinned asset '\''%s'\''", p, a
+        exit
+      }
+      la = tolower(a); lp = tolower(p)
+      n = split(la, parts, /[-_.]/)
+      for (i = 1; i <= n; i++) {
+        t = parts[i]
+        if (t ~ /^(windows|win32|win64|linux|macos|darwin|x86_64|x64|amd64|i686|aarch64|arm64)$/ && index(lp, t) == 0) {
+          printf "pattern '\''%s'\'' drops platform token '\''%s'\'' from pinned asset '\''%s'\'', so another platform upload can match first", p, t, a
+          exit
+        }
+      }
+    }')
+    if [ -n "$pat_issue" ]; then
+      emit watch-pins "$WATCH_LIST:$n" "$name: $pat_issue"
+    fi
+    # A pattern that names the pinned version stops matching the day a new
+    # version ships (Wangan's pcsx2x6-v0.2.22-..., v0.3.0 on 2026-12-12).
+    ptag=${purl#"https://github.com/$repo/releases/download/"}
+    ver=$(printf '%s\n' "${ptag%%/*}" | sed -n 's/^[^0-9]*\([0-9][0-9]*\([.-][0-9][0-9]*\)\{1,\}\).*/\1/p')
+    if [ -n "$ver" ]; then
+      case $pat in
+        *"$ver"*) emit watch-pins "$WATCH_LIST:$n" "$name: pattern '$pat' names the pinned version $ver, so it matches nothing once a new version ships; put a * in its place" ;;
+      esac
+    fi
   done < "$T/watched"
 elif [ -n "$WATCH_WF" ]; then
   emit watch-pins "$WATCH_WF" "no watch list ${WATCH_LIST:-packaging/upstream-watch.txt}"

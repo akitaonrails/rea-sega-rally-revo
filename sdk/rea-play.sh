@@ -23,7 +23,7 @@
 #   REA_GAMESCOPE_HEADLESS  1: gamescope --backend headless (no window on
 #                        the desktop; real-game tests)
 
-REA_SDK_VERSION=0.7.0
+REA_SDK_VERSION=0.15.0
 
 # --- configuration -------------------------------------------------------------
 # Every configuration variable the library reads. Sourcing unsets them, so
@@ -50,6 +50,11 @@ unset $REA_CONFIG_VARS 2>/dev/null || true
 rea_defaults() {
   : "${REA_APP:=}"                  # state folder name, e.g. cmr3-launcher
   : "${REA_MODE:=wine}"             # wine | native
+  # The Linux data folder, for Windows programs under Wine (Wine drops
+  # HOME and XDG_DATA_HOME): the in-game wheel layer finds the shared
+  # wheel.ini the Linux hubs write there (HubPaths::shared_wheel_files).
+  : "${REA_HOST_DATA_HOME:=${XDG_DATA_HOME:-$HOME/.local/share}}"
+  export REA_HOST_DATA_HOME
   : "${REA_EXE:=}"                  # the launcher program (found when empty)
   : "${REA_EXE_NAME:=}"             # its file name, e.g. CMR3Launcher.exe
   : "${REA_EXE_HINT:=REA_EXE}"      # the variable a player sets, for messages
@@ -469,8 +474,9 @@ rea_nvidia_present() {
 #   memory than another): DRI_PRIME=1.
 rea_gpu_env() {
   _rea_sys=$(rea_seam REA_SYSFS); _rea_sys=${_rea_sys:-/sys}
+  _rea_caller_gpu=${DRI_PRIME:-}${__NV_PRIME_RENDER_OFFLOAD:-}${__GLX_VENDOR_LIBRARY_NAME:-}${LIBGL_ALWAYS_SOFTWARE:-}${__VK_LAYER_NV_optimus:-}
   if [ "$REA_GPU_ICD_PIN" = 1 ]; then
-    [ -n "${VK_DRIVER_FILES:-}${VK_ICD_FILENAMES:-}${DRI_PRIME:-}${__NV_PRIME_RENDER_OFFLOAD:-}" ] && return 0
+    [ -n "${VK_DRIVER_FILES:-}${VK_ICD_FILENAMES:-}$_rea_caller_gpu" ] && return 0
     _rea_nv= _rea_others=
     _rea_dirs=$(rea_seam REA_ICD_DIRS)
     rea_noglob
@@ -491,7 +497,7 @@ rea_gpu_env() {
       return 0
     fi
   else
-    [ -n "${DRI_PRIME:-}${__NV_PRIME_RENDER_OFFLOAD:-}" ] && return 0
+    [ -n "$_rea_caller_gpu" ] && return 0
   fi
   _rea_n=0 _rea_nvdrv= _rea_boot= _rea_boot_vram=0 _rea_other_vram=0
   for _rea_d in "$_rea_sys"/class/drm/card*; do
