@@ -18,8 +18,18 @@ rea-launcher.workspace = true
 rea-launcher-win32.workspace = true
 # The registry redirect rule and the import that loads the DLL with the game.
 rea-launcher-close-hook.workspace = true
+# The wheel layer: the import that loads rea_dinput.dll with the game, and
+# its MODE_ENV (issue #11).
+rea-launcher-dinput.workspace = true
 # Takes the D3DX9 DLLs out of Microsoft's DirectX package (MIT).
 cab = "0.6"
+
+[features]
+# Only for building the shipped DLLs (packaging/build-dlls.sh, with --lib):
+# turns on the close hook's and the wheel layer's `dll` feature (DllMain and
+# the exports). Never for the launcher exe, which links both libraries and
+# can hold neither DllMain.
+layer-dlls = ["rea-launcher-close-hook/dll", "rea-launcher-dinput/dll"]
 
 # Version information, the icon and a manifest in SRRLauncher.exe (build.rs),
 # so antivirus programs see a named, versioned program.

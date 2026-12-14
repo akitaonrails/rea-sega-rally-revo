@@ -14,14 +14,24 @@ rea-launcher = { git = "https://github.com/akitaonrails/rea-launcher-sdk", tag =
 rea-launcher-win32 = { git = "https://github.com/akitaonrails/rea-launcher-sdk", tag = "v0.15.0" }
 rea-launcher-ui = { git = "https://github.com/akitaonrails/rea-launcher-sdk", tag = "v0.15.0" }
 rea-launcher-build = { git = "https://github.com/akitaonrails/rea-launcher-sdk", tag = "v0.15.0" }
-# The close hook DLL, shipped next to SRRLauncher.exe (built with
-# `cargo build -p rea-launcher-close-hook`): its REA_REGISTRY redirect gives
-# the game its key from HKCU. The rlib adds the DLL to the runtime exes'
-# import table and checks the redirect rule with the DLL's own parser.
-rea-launcher-close-hook = { git = "https://github.com/akitaonrails/rea-launcher-sdk", tag = "v0.15.0" }
+# The close hook and wheel layer DLLs, shipped next to SRRLauncher.exe (each
+# built with its `dll` feature by packaging/build-dlls.sh). The close hook's
+# REA_REGISTRY redirect gives the game its key from HKCU; the wheel layer
+# shows the game one virtual wheel (issue #11). The launcher links their
+# libraries without `dll` (one exe can't hold both DllMains): import_into
+# edits the runtime exes, and the hook's parser checks the redirect rule.
+rea-launcher-close-hook = { git = "https://github.com/akitaonrails/rea-launcher-sdk", tag = "v0.15.0", default-features = false }
+rea-launcher-dinput = { git = "https://github.com/akitaonrails/rea-launcher-sdk", tag = "v0.15.0", default-features = false }
 
 [profile.release]
 panic = "abort"
 opt-level = "s"
 lto = true
 strip = true
+
+# The close hook and wheel layer DLLs (packaging/build-dlls.sh): the wheel
+# layer's catch_unwind guards turn a panic into an error code for one call,
+# which needs unwinding; under "abort" a panic would end the game.
+[profile.dll]
+inherits = "release"
+panic = "unwind"

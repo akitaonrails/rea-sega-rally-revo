@@ -19,6 +19,7 @@ Add a row before bundling anything new.
 | Component | Licence | Source |
 | --- | --- | --- |
 | `rea_close_hook.dll` (rea-launcher-close-hook, from the SDK): the private copies of the game's exes import it, and it gives the game its registry key from `HKCU` (`REA_REGISTRY`) | MIT OR Apache-2.0 | github.com/akitaonrails/rea-launcher-sdk (built from the tag pinned in `Cargo.toml`); zip and AppImage |
+| `rea_dinput.dll` (rea-launcher-dinput, from the SDK): while the game is shown the virtual wheel, the private copies of the game's exes import it, and it shows the game one wheel made from the player's wheel and pedals | MIT OR Apache-2.0 | github.com/akitaonrails/rea-launcher-sdk (built from the tag pinned in `Cargo.toml`); zip and AppImage |
 
 ## Bundled for Linux
 
