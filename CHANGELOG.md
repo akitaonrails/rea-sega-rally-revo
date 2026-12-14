@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.8.0 - 2026-12-14
+
 ### Added
 
 - **Steering wheels (Wheel tab, `wheel*` options / `--wheel*`)**: the
