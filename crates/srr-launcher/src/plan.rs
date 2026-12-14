@@ -13,6 +13,8 @@ use crate::edition::{GameEditions, MAIN_EXE, SSE1_EXE};
 use crate::gamecfg::{self, Graphics};
 use crate::patches;
 use crate::registry::{self, Earlier};
+use crate::wheel::{self, Start};
+use rea_launcher::wheel::dinput::Setup;
 use rea_launcher_win32::reg::Value;
 
 /// What the launch depends on besides the settings and the game folder.
@@ -57,6 +59,12 @@ pub struct Plan {
     /// The pad-vibration switch set in `launcher.cfg` (`None`: the
     /// game's own value stays).
     pub rumble: Option<bool>,
+    /// What `config.ini`'s `Mapping` is for this start: the player's pad,
+    /// or the virtual wheel ([`Plan::with_wheel`]).
+    pub controller: gamecfg::Controller,
+    /// The runtime's `rea_wheel.ini` while the game is shown the virtual
+    /// wheel: the runtime exe then imports the wheel layer too.
+    pub wheel_ini: Option<String>,
     /// The values under `HKCU\Software\Sega\SEGA Rally`.
     pub registry: Vec<Value>,
     /// Variables for the game process: the close hook's registry
@@ -269,8 +277,17 @@ pub fn plan(settings: &Settings, editions: &GameEditions, env: &Env) -> Plan {
         seed,
         graphics,
         rumble: settings.rumble,
+        controller: gamecfg::Controller::Pad {
+            rumble: settings.rumble,
+            fallback: None,
+        },
+        wheel_ini: None,
         registry,
-        game_env: registry::game_env(),
+        game_env: {
+            let mut env = registry::game_env();
+            env.push((wheel::MODE_ENV, wheel::mode_value(false).to_owned()));
+            env
+        },
         dxvk_conf,
         install_dxvk: env.linux,
         dll_overrides,
@@ -281,6 +298,54 @@ pub fn plan(settings: &Settings, editions: &GameEditions, env: &Env) -> Plan {
         command,
         gpu_preference: !env.wine,
         notes,
+    }
+}
+
+impl Plan {
+    /// This plan for a start that decided `start` (`wheel::decide`) with the
+    /// Wheel tab's `setup` and calibration file (`calibration`): while the
+    /// game is shown the virtual wheel the runtime exe imports the layer,
+    /// which gets its `rea_wheel.ini` and `REA_WHEEL_MODE=on`, and
+    /// `config.ini`'s `Mapping` binds the wheel (force feedback on unless
+    /// its strength is 0). Otherwise the plan stays as [`plan`] made it.
+    pub fn with_wheel(mut self, start: &Start, setup: &Setup, calibration: &str) -> Plan {
+        if !start.shown {
+            return self;
+        }
+        let rumble = match self.controller {
+            gamecfg::Controller::Pad { rumble, .. } | gamecfg::Controller::Wheel { rumble, .. } => {
+                rumble
+            }
+        };
+        let ffb = setup.ffb.strength > 0;
+        self.controller = gamecfg::Controller::Wheel {
+            rumble,
+            ffb,
+            bindings: start.bindings(),
+        };
+        self.wheel_ini = Some(wheel::runtime_ini(setup, calibration));
+        for (name, value) in &mut self.game_env {
+            if *name == wheel::MODE_ENV {
+                *value = wheel::mode_value(true).to_owned();
+            }
+        }
+        self.notes.push(format!(
+            "wheel: the game's Mapping binds the virtual wheel (steering X, accelerator Y+, \
+             brake Y-, force feedback {}, steering lock {})",
+            if ffb { "on" } else { "off" },
+            setup.value("wheel_lock").unwrap_or_default()
+        ));
+        self
+    }
+
+    /// The DLLs the runtime exes import, in order: the close hook, then the
+    /// wheel layer while the game is shown the virtual wheel.
+    pub fn imports(&self) -> Vec<&'static str> {
+        let mut dlls = vec![registry::HOOK_DLL];
+        if self.wheel_ini.is_some() {
+            dlls.push(wheel::DLL);
+        }
+        dlls
     }
 }
 
@@ -475,7 +540,9 @@ mod tests {
         // Windows and Wine alike: the game reads its HKLM key from HKCU.
         for env in [windows(), linux()] {
             let plan = super::plan(&Settings::default(), &RIP, &env);
-            assert_eq!(plan.game_env, registry::game_env());
+            let mut env = registry::game_env();
+            env.push((wheel::MODE_ENV, "off".to_owned()));
+            assert_eq!(plan.game_env, env);
         }
     }
 
@@ -574,6 +641,78 @@ mod tests {
 
     /// Every option, from its flag to what it changes; a new option
     /// without a case here fails.
+    /// A Logitech G29 as DirectInput lists it, pedals resting.
+    fn g29() -> rea_launcher::wheel::rig::Device {
+        use rea_launcher::wheel::{DeviceId, DeviceState, Kind};
+        let state = DeviceState {
+            axes: vec![0, 32_767, 32_767, 0, 0, 32_767, 0, 0],
+            buttons: vec![false; 25],
+        };
+        rea_launcher::wheel::rig::Device {
+            id: DeviceId {
+                name: "Logitech G29 Driving Force Racing Wheel USB".into(),
+                vid: 0x046d,
+                pid: 0xc24f,
+                guid: "{g29}".into(),
+            },
+            kind: Kind::Wheel,
+            axes: 8,
+            buttons: 25,
+            ffb: true,
+            initial: state.clone(),
+            state,
+        }
+    }
+
+    /// The runtime's `rea_wheel.ini` of a plan (`""` without the wheel).
+    fn layer(plan: &Plan) -> &str {
+        plan.wheel_ini.as_deref().unwrap_or_default()
+    }
+
+    #[test]
+    fn the_wheel_binds_the_games_mapping_and_imports_the_layer() {
+        let settings = Settings::default();
+        let shown = wheel::decide(&settings.wheel, "", || vec![g29()]);
+        let plan = super::plan(&settings, &RIP, &linux()).with_wheel(&shown, &settings.wheel, "");
+        assert_eq!(plan.imports(), [registry::HOOK_DLL, wheel::DLL]);
+        assert!(plan.game_env.contains(&(wheel::MODE_ENV, "on".to_owned())));
+        assert!(layer(&plan).contains("mode = auto"), "{}", layer(&plan));
+        assert!(
+            layer(&plan).contains("lock = 270"),
+            "the SDK's default lock"
+        );
+        match &plan.controller {
+            gamecfg::Controller::Wheel {
+                rumble,
+                ffb,
+                bindings,
+            } => {
+                assert_eq!((*rumble, *ffb), (None, true));
+                assert_eq!(*bindings, wheel::bindings(Some((0x046d, 0xc24f))));
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(
+            plan.notes
+                .iter()
+                .any(|n| n.starts_with("wheel: the game's Mapping"))
+        );
+        // The rumble option still writes the vibration field on the wheel.
+        let rumble = file("rumble = off\n");
+        let plan = super::plan(&rumble, &RIP, &linux()).with_wheel(&shown, &rumble.wheel, "");
+        assert!(matches!(
+            plan.controller,
+            gamecfg::Controller::Wheel {
+                rumble: Some(false),
+                ..
+            }
+        ));
+        // No wheel plugged in, auto: the plan is the plain one.
+        let none = wheel::decide(&settings.wheel, "", Vec::new);
+        let plain = super::plan(&settings, &RIP, &linux());
+        assert_eq!(plain.clone().with_wheel(&none, &settings.wheel, ""), plain);
+    }
+
     #[test]
     fn every_option_reaches_what_it_changes() {
         type Check = fn(&Plan, &Settings) -> bool;
@@ -640,6 +779,54 @@ mod tests {
                         note == "keys: accelerate=up (every other key as in the manual)"
                     })
             }),
+            // The Wheel tab, with a G29 plugged in (auto shows the wheel):
+            // each reaches the layer's file, the game's environment or the
+            // game's Mapping.
+            ("wheel", &["--wheel", "off"], |p, _| {
+                p.wheel_ini.is_none()
+                    && matches!(p.controller, gamecfg::Controller::Pad { .. })
+                    && p.game_env.contains(&(wheel::MODE_ENV, "off".to_owned()))
+                    && p.imports() == [registry::HOOK_DLL]
+            }),
+            (
+                "wheel_device",
+                &["--wheel-device", "{a1b2c3d4-0000-0000-0000-000000000001}"],
+                |p, _| layer(p).contains("device = {a1b2c3d4-0000-0000-0000-000000000001}"),
+            ),
+            (
+                "wheel_pedals",
+                &["--wheel-pedals", "{a1b2c3d4-0000-0000-0000-000000000002}"],
+                |p, _| layer(p).contains("pedals = {a1b2c3d4-0000-0000-0000-000000000002}"),
+            ),
+            ("wheel_lock", &["--wheel-lock", "900"], |p, _| {
+                layer(p).contains("lock = 900")
+            }),
+            ("wheel_deadzone", &["--wheel-deadzone", "4"], |p, _| {
+                layer(p).contains("deadzone = 4")
+            }),
+            ("wheel_curve", &["--wheel-curve", "40"], |p, _| {
+                layer(p).contains("linearity = 40")
+            }),
+            (
+                "wheel_invert_throttle",
+                &["--wheel-invert-throttle", "on"],
+                |p, _| layer(p).contains("invert_accel = on"),
+            ),
+            (
+                "wheel_invert_brake",
+                &["--wheel-invert-brake", "on"],
+                |p, _| layer(p).contains("invert_brake = on"),
+            ),
+            ("wheel_ffb", &["--wheel-ffb", "0"], |p, _| {
+                layer(p).contains("ffb_strength = 0")
+                    && matches!(p.controller, gamecfg::Controller::Wheel { ffb: false, .. })
+            }),
+            ("wheel_ffb_invert", &["--wheel-ffb-invert", "on"], |p, _| {
+                layer(p).contains("ffb_invert = on")
+            }),
+            ("wheel_log", &["--wheel-log", "on"], |p, _| {
+                layer(p).contains("log = on")
+            }),
             ("language", &["--language", "german"], |p, _| {
                 p.registry.iter().any(|v| {
                     v.name == "language"
@@ -655,11 +842,17 @@ mod tests {
                 option.key
             );
         }
-        let base = super::plan(&Settings::default(), &RIP, &linux());
+        // A start with a G29 plugged in: the plan the launcher carries out.
+        let start = |settings: &Settings| {
+            let wheel = wheel::decide(&settings.wheel, "", || vec![g29()]);
+            super::plan(settings, &RIP, &linux()).with_wheel(&wheel, &settings.wheel, "")
+        };
+        let base = start(&Settings::default());
+        assert!(base.wheel_ini.is_some(), "auto shows the wheel with a G29");
         for (key, args, check) in cases {
             let cli = Settings::parse_args(args.iter().map(|a| a.to_string())).unwrap();
             let settings = Settings::default().merged(cli.settings);
-            let plan = super::plan(&settings, &RIP, &linux());
+            let plan = start(&settings);
             assert!(check(&plan, &settings), "{key}: {plan:#?}");
             assert!(
                 !check(&base, &Settings::default()),

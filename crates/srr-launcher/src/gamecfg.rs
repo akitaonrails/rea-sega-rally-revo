@@ -134,7 +134,92 @@ pub const MAPPING_LEN: usize = 100;
 /// Chars `[12..16]` of `Mapping`: the pad-vibration switch (`0001` on,
 /// `0000` off), the field the game's own XInput page writes from its
 /// "Allow vibration" checkbox.
-const VIBRATION_RANGE: std::ops::Range<usize> = 12..16;
+pub const VIBRATION_RANGE: std::ops::Range<usize> = 12..16;
+
+/// Chars `[16..52]`: the controller's DirectInput instance GUID, as .NET's
+/// `Guid.ToString()` spells it (no braces). The game applies the bindings
+/// only to the device with this GUID (`0x66e349`).
+pub const GUID_RANGE: std::ops::Range<usize> = 16..52;
+
+/// Chars `[52..56]`: the DirectInput force feedback switch (the tool's
+/// "allow force feedback" box): with `0000` the game makes no effects
+/// (`0x66e744`) and turns the device's force feedback off (`0x66e3d4`).
+pub const FEEDBACK_RANGE: std::ops::Range<usize> = 52..56;
+
+/// Chars `[56..100]`: the eleven 4-hex bindings (`crate::wheel::ACTIONS`).
+pub const BINDINGS_RANGE: std::ops::Range<usize> = 56..100;
+
+/// Whether `value` is a `Mapping` in the settings tool's format: 100
+/// characters, version `0001`, hex digits with the GUID's dashes.
+pub fn is_known_mapping(value: &str) -> bool {
+    value.len() == MAPPING_LEN
+        && value[..4].eq_ignore_ascii_case("0001")
+        && value.bytes().enumerate().all(|(i, b)| {
+            // the GUID field is the tool's GUID ToString(): hex with dashes
+            b.is_ascii_hexdigit() || GUID_RANGE.contains(&i) && b == b'-'
+        })
+}
+
+/// A `Mapping` as the game reads it (`0x589cd0`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedMapping {
+    pub version: u16,
+    /// The pad-vibration word is not zero.
+    pub vibration: bool,
+    /// The GUID's 16 bytes in memory order (`0x589bf0`).
+    pub guid: [u8; 16],
+    /// The force feedback word is not zero.
+    pub feedback: bool,
+    pub bindings: [u16; 11],
+}
+
+/// `value` read the way the game reads it: exactly [`MAPPING_LEN`]
+/// characters (else the game ignores the whole string), each byte from two
+/// hex characters (anything else reads 0), words high byte first, the
+/// GUID's `Data1`..`Data3` stored little-endian. For tests and the log.
+pub fn parse_mapping(value: &str) -> Option<ParsedMapping> {
+    let text = value.as_bytes();
+    if text.len() != MAPPING_LEN {
+        return None;
+    }
+    let digit = |c: u8| (c as char).to_digit(16).unwrap_or(0) as u8;
+    let byte = |at: usize| digit(text[at]) << 4 | digit(text[at + 1]);
+    let word = |at: usize| u16::from(byte(at)) << 8 | u16::from(byte(at + 2));
+    let mut guid = [0u8; 16];
+    // (byte in memory, its two characters in the GUID field)
+    let layout = [
+        (3, 0),
+        (2, 2),
+        (1, 4),
+        (0, 6),
+        (5, 9),
+        (4, 11),
+        (7, 14),
+        (6, 16),
+        (8, 19),
+        (9, 21),
+        (10, 24),
+        (11, 26),
+        (12, 28),
+        (13, 30),
+        (14, 32),
+        (15, 34),
+    ];
+    for (to, from) in layout {
+        guid[to] = byte(GUID_RANGE.start + from);
+    }
+    let mut bindings = [0u16; 11];
+    for (i, binding) in bindings.iter_mut().enumerate() {
+        *binding = word(BINDINGS_RANGE.start + 4 * i);
+    }
+    Some(ParsedMapping {
+        version: word(0),
+        vibration: word(VIBRATION_RANGE.start) != 0,
+        guid,
+        feedback: word(FEEDBACK_RANGE.start) != 0,
+        bindings,
+    })
+}
 
 /// What a rumble write did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,22 +244,64 @@ pub fn with_rumble(current: Option<&str>, on: bool) -> (String, RumbleEdit) {
         out.replace_range(VIBRATION_RANGE, flag);
         out
     };
-    let known = |value: &str| {
-        value.len() == MAPPING_LEN
-            && value[..4].eq_ignore_ascii_case("0001")
-            && value.bytes().enumerate().all(|(i, b)| {
-                // the GUID field is the tool's GUID ToString(): hex with dashes
-                b.is_ascii_hexdigit() || (VIBRATION_RANGE.end..56).contains(&i) && b == b'-'
-            })
-    };
     match current.map(str::trim) {
-        Some(value) if known(value) => {
+        Some(value) if is_known_mapping(value) => {
             let mut out = value.to_string();
             out.replace_range(VIBRATION_RANGE, flag);
             (out, RumbleEdit::Written)
         }
         Some("") | Some("NA") | None => (seed(), RumbleEdit::Seeded),
         Some(value) => (value.to_string(), RumbleEdit::Foreign),
+    }
+}
+
+/// The controller `config.ini`'s `Mapping` is for, this start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Controller {
+    /// The player's own (the game isn't shown the virtual wheel): the
+    /// launcher's wheel mapping, while it is still there, gives way to the
+    /// player's, and `rumble` (when set) writes the vibration field. When
+    /// nothing records the player's mapping (the private copy was deleted)
+    /// and the file still binds the virtual wheel, `fallback` (the
+    /// `Mapping` of the backup [`backup`] kept) is put back.
+    Pad {
+        rumble: Option<bool>,
+        fallback: Option<String>,
+    },
+    /// The virtual wheel: its GUID and `bindings`, `ffb` the force
+    /// feedback switch, `rumble` as for the pad.
+    Wheel {
+        rumble: Option<bool>,
+        ffb: bool,
+        bindings: [u16; 11],
+    },
+}
+
+/// What a start did to `Mapping`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MappingEdit {
+    /// The `rumble` option on the player's mapping.
+    Rumble(RumbleEdit),
+    /// The virtual wheel's mapping; `changed`: the file held another value
+    /// before (a backup is due, [`backup`]).
+    Wheel { changed: bool },
+    /// The launcher's wheel mapping is gone: the player's is back.
+    PlayersBack,
+}
+
+impl MappingEdit {
+    /// For `launcher.log`.
+    pub fn describe(self) -> &'static str {
+        match self {
+            MappingEdit::Rumble(RumbleEdit::Written) => "rumble written",
+            MappingEdit::Rumble(RumbleEdit::Seeded) => "rumble seeded",
+            MappingEdit::Rumble(RumbleEdit::Foreign) => {
+                "rumble: unknown mapping format, left as it is"
+            }
+            MappingEdit::Wheel { changed: true } => "Mapping: the virtual wheel's, written",
+            MappingEdit::Wheel { changed: false } => "Mapping: the virtual wheel's, already there",
+            MappingEdit::PlayersBack => "Mapping: the player's own controller, back",
+        }
     }
 }
 
@@ -234,6 +361,32 @@ pub fn next_config(
     rumble: Option<bool>,
     owned: &mut Owned,
 ) -> std::io::Result<(Vec<u8>, Option<RumbleEdit>)> {
+    let controller = Controller::Pad {
+        rumble,
+        fallback: None,
+    };
+    let (bytes, edit) = next_config_for(read, seed, graphics, &controller, owned)?;
+    let rumble = match edit {
+        Some(MappingEdit::Rumble(edit)) => Some(edit),
+        _ => None,
+    };
+    Ok((bytes, rumble))
+}
+
+/// [`next_config`] for this start's `controller`: the pad's (the player's
+/// `Mapping`, the `rumble` option on it) or the virtual wheel's
+/// (`crate::wheel::mapping`, owner decision 2026-12-14). Both are written
+/// with the `Owned` record, so the player's own `Mapping` comes back when
+/// the game isn't shown the wheel any more, and a value the player set in
+/// the game's tool since is never undone. With the pad, no `rumble` and no
+/// earlier wheel mapping, `Mapping` is not touched at all.
+pub fn next_config_for(
+    read: std::io::Result<Vec<u8>>,
+    seed: ((u32, u32), Quality, bool),
+    graphics: &Graphics,
+    controller: &Controller,
+    owned: &mut Owned,
+) -> std::io::Result<(Vec<u8>, Option<MappingEdit>)> {
     let existing = match read {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -250,19 +403,87 @@ pub fn next_config(
             }
         }
     }
-    let rumble_edit = match rumble {
-        Some(on) => {
-            let current = ini.get(CONTROLLER_SECTION, MAPPING_KEY).map(str::to_owned);
-            let (value, edit) = with_rumble(current.as_deref(), on);
+    let current = |ini: &Ini| ini.get(CONTROLLER_SECTION, MAPPING_KEY).map(str::to_owned);
+    let before = current(&ini);
+    let edit = match controller {
+        Controller::Wheel {
+            rumble,
+            ffb,
+            bindings,
+        } => {
+            let value = crate::wheel::mapping(before.as_deref(), *rumble, *ffb, bindings);
+            let changed = before.as_deref().map(str::trim) != Some(value.as_str());
             ini::set_owned(&mut ini, owned, CONTROLLER_SECTION, MAPPING_KEY, &value);
-            Some(edit)
+            Some(MappingEdit::Wheel { changed })
         }
-        None => {
+        Controller::Pad { rumble, fallback } => {
+            // The launcher's earlier value (the wheel's, or the rumble
+            // field's) gives way first, so the rumble field is written on
+            // the player's own mapping.
             ini::release(&mut ini, owned, CONTROLLER_SECTION, MAPPING_KEY);
-            None
+            let wheel_left = current(&ini)
+                .as_deref()
+                .is_some_and(crate::wheel::binds_virtual_wheel);
+            if wheel_left && let Some(fallback) = fallback {
+                ini.set(CONTROLLER_SECTION, MAPPING_KEY, fallback.trim());
+            }
+            let back = before
+                .as_deref()
+                .is_some_and(crate::wheel::binds_virtual_wheel)
+                && !current(&ini)
+                    .as_deref()
+                    .is_some_and(crate::wheel::binds_virtual_wheel);
+            match rumble {
+                Some(on) => {
+                    let (value, edit) = with_rumble(current(&ini).as_deref(), *on);
+                    ini::set_owned(&mut ini, owned, CONTROLLER_SECTION, MAPPING_KEY, &value);
+                    Some(MappingEdit::Rumble(edit))
+                }
+                None => back.then_some(MappingEdit::PlayersBack),
+            }
         }
     };
-    Ok((ini.to_bytes(), rumble_edit))
+    Ok((ini.to_bytes(), edit))
+}
+
+/// The backup of the player's `config.ini` the launcher keeps before it
+/// first writes the virtual wheel's `Mapping` (next to the file).
+pub const BACKUP_SUFFIX: &str = ".srr-backup";
+
+/// The backup's path for `config`.
+pub fn backup_path(config: &std::path::Path) -> std::path::PathBuf {
+    let mut name = config.as_os_str().to_owned();
+    name.push(BACKUP_SUFFIX);
+    name.into()
+}
+
+/// Keeps a copy of the player's `config.ini` (`existing`, its bytes before
+/// this start's write) next to it, before the launcher first writes the
+/// virtual wheel's `Mapping` into it. A backup already there is the
+/// player's file from before the first wheel start and is never replaced;
+/// nothing is written for a file that didn't exist. Returns the backup's
+/// path when one was written now.
+pub fn backup(
+    config: &std::path::Path,
+    existing: Option<&[u8]>,
+) -> std::io::Result<Option<std::path::PathBuf>> {
+    let path = backup_path(config);
+    let Some(bytes) = existing else {
+        return Ok(None);
+    };
+    if std::fs::symlink_metadata(&path).is_ok() {
+        return Ok(None);
+    }
+    rea_launcher::fsx::write_atomic(&path, bytes)?;
+    Ok(Some(path))
+}
+
+/// The `Mapping` of a backup [`backup`] kept, when it isn't the virtual
+/// wheel's: the player's own, for [`Controller::Pad`]'s `fallback`.
+pub fn backup_mapping(bytes: &[u8]) -> Option<String> {
+    let ini = Ini::from_bytes(bytes);
+    let value = ini.get(CONTROLLER_SECTION, MAPPING_KEY)?.trim().to_owned();
+    (!crate::wheel::binds_virtual_wheel(&value)).then_some(value)
 }
 
 /// The resolution a config.ini holds, if both keys are numbers.
@@ -913,5 +1134,241 @@ mod tests {
             .join("Shared Data");
         assert_eq!(paths.rank_table, shared.join("Rank Table"));
         assert_eq!(paths.ghosts, shared.join("Ghosts"));
+    }
+
+    /// A config.ini as the game writes it: CRLF, its own sections and
+    /// order, a pad bound in `Mapping`.
+    fn player_config() -> String {
+        format!(
+            "[Audio]\r\nDriverGUID=bd6dd71a-3deb-11d1-b171-00c04fc20000\r\n\r\n\
+             [GameController]\r\nGUID=a1b2c3d4-e5f6-0000-0000-00a0b0c0d0e0\r\nMapping={PAD_MAPPING}\r\n\r\n\
+             [Graphics]\r\nHorizontalResolution=1920\r\nVerticalResolution=1080\r\nVSync=1\r\n"
+        )
+    }
+
+    fn g29_wheel(rumble: Option<bool>, ffb: bool) -> Controller {
+        Controller::Wheel {
+            rumble,
+            ffb,
+            bindings: crate::wheel::bindings(Some((0x046d, 0xc24f))),
+        }
+    }
+
+    const SEED: ((u32, u32), Quality, bool) = ((1920, 1080), Quality::High, true);
+
+    fn pad(rumble: Option<bool>, fallback: Option<&str>) -> Controller {
+        Controller::Pad {
+            rumble,
+            fallback: fallback.map(str::to_owned),
+        }
+    }
+
+    fn mapping_of(bytes: &[u8]) -> String {
+        Ini::from_bytes(bytes)
+            .get(CONTROLLER_SECTION, MAPPING_KEY)
+            .unwrap()
+            .trim()
+            .to_owned()
+    }
+
+    #[test]
+    fn the_wheel_mapping_is_written_in_the_games_format_and_read_back() {
+        let player = player_config();
+        let mut owned = Owned::default();
+        let (out, edit) = next_config_for(
+            Ok(player.clone().into_bytes()),
+            SEED,
+            &Graphics::default(),
+            &g29_wheel(None, true),
+            &mut owned,
+        )
+        .unwrap();
+        assert_eq!(edit, Some(MappingEdit::Wheel { changed: true }));
+        let value = mapping_of(&out);
+        // Only the Mapping line changes; the game's other lines, its CRLF
+        // and the GUID key it doesn't read stay as they were.
+        assert_eq!(
+            String::from_utf8(out.clone()).unwrap(),
+            player.replace(PAD_MAPPING, &value)
+        );
+        // What the game's parser (0x589cd0) reads from it.
+        assert_eq!(value.len(), MAPPING_LEN);
+        assert!(value.is_ascii());
+        let parsed = parse_mapping(&value).unwrap();
+        let ours = parse_mapping(PAD_MAPPING).unwrap();
+        assert_eq!(parsed.version, ours.version, "the player's header kept");
+        assert_eq!(parsed.vibration, ours.vibration, "rumble unset: kept");
+        assert_eq!(
+            parsed.guid,
+            [
+                0x5f, 0x61, 0x65, 0x72, 0x68, 0x77, 0x65, 0x65, 0x6c, 0x00, 0, 0, 0, 0, 0, 1
+            ],
+            "the virtual wheel's instance GUID, as the game compares it"
+        );
+        assert!(parsed.feedback, "force feedback on");
+        assert_eq!(
+            parsed.bindings,
+            crate::wheel::bindings(Some((0x046d, 0xc24f)))
+        );
+        assert!(crate::wheel::binds_virtual_wheel(&value));
+        assert!(owned.written(CONTROLLER_SECTION, MAPPING_KEY).is_some());
+
+        // Strength 0: the game's feedback switch off, nothing else.
+        let (off, _) = next_config_for(
+            Ok(out),
+            SEED,
+            &Graphics::default(),
+            &g29_wheel(Some(false), false),
+            &mut owned,
+        )
+        .unwrap();
+        let off = parse_mapping(&mapping_of(&off)).unwrap();
+        assert_eq!((off.feedback, off.vibration), (false, false));
+        assert_eq!((off.guid, off.bindings), (parsed.guid, parsed.bindings));
+    }
+
+    #[test]
+    fn a_second_wheel_start_changes_nothing() {
+        let mut owned = Owned::default();
+        let run = |bytes: Vec<u8>, owned: &mut Owned| {
+            next_config_for(
+                Ok(bytes),
+                SEED,
+                &Graphics::default(),
+                &g29_wheel(None, true),
+                owned,
+            )
+            .unwrap()
+        };
+        let (first, _) = run(player_config().into_bytes(), &mut owned);
+        let record = owned.clone();
+        let (second, edit) = run(first.clone(), &mut owned);
+        assert_eq!(second, first, "byte for byte");
+        assert_eq!(edit, Some(MappingEdit::Wheel { changed: false }));
+        assert_eq!(owned, record, "the player's value stays the one recorded");
+    }
+
+    #[test]
+    fn without_the_wheel_the_file_is_left_byte_for_byte() {
+        let dir = temp("wheel-off");
+        std::fs::create_dir_all(&dir).unwrap();
+        let config = dir.join("config.ini");
+        let player = player_config();
+        let mut owned = Owned::default();
+        let (out, edit) = next_config_for(
+            Ok(player.clone().into_bytes()),
+            SEED,
+            &Graphics::default(),
+            &pad(None, None),
+            &mut owned,
+        )
+        .unwrap();
+        assert_eq!(out, player.as_bytes());
+        assert_eq!(edit, None);
+        assert_eq!(owned, Owned::default());
+        // main.rs backs up only on a wheel write: nothing here.
+        assert!(!backup_path(&config).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_players_mapping_comes_back_when_the_wheel_is_not_shown() {
+        let player = player_config();
+        let mut owned = Owned::default();
+        let (wheel, _) = next_config_for(
+            Ok(player.clone().into_bytes()),
+            SEED,
+            &Graphics::default(),
+            &g29_wheel(None, true),
+            &mut owned,
+        )
+        .unwrap();
+        let (back, edit) = next_config_for(
+            Ok(wheel),
+            SEED,
+            &Graphics::default(),
+            &pad(None, None),
+            &mut owned,
+        )
+        .unwrap();
+        assert_eq!(String::from_utf8(back).unwrap(), player);
+        assert_eq!(edit, Some(MappingEdit::PlayersBack));
+        assert!(owned.written(CONTROLLER_SECTION, MAPPING_KEY).is_none());
+    }
+
+    #[test]
+    fn a_lost_record_falls_back_to_the_backups_mapping() {
+        let player = player_config();
+        let (wheel, _) = next_config_for(
+            Ok(player.clone().into_bytes()),
+            SEED,
+            &Graphics::default(),
+            &g29_wheel(None, true),
+            &mut Owned::default(),
+        )
+        .unwrap();
+        // The runtime folder (and its record) is gone; the backup is not.
+        assert_eq!(backup_mapping(&wheel), None, "never the wheel's own");
+        let fallback = backup_mapping(player.as_bytes()).unwrap();
+        assert_eq!(fallback, PAD_MAPPING);
+        let (back, edit) = next_config_for(
+            Ok(wheel.clone()),
+            SEED,
+            &Graphics::default(),
+            &pad(None, Some(&fallback)),
+            &mut Owned::default(),
+        )
+        .unwrap();
+        assert_eq!(String::from_utf8(back).unwrap(), player);
+        assert_eq!(edit, Some(MappingEdit::PlayersBack));
+        // No backup to fall back on: the wheel's Mapping stays (harmless:
+        // the game finds no such device and keeps its defaults).
+        let (kept, _) = next_config_for(
+            Ok(wheel.clone()),
+            SEED,
+            &Graphics::default(),
+            &pad(None, None),
+            &mut Owned::default(),
+        )
+        .unwrap();
+        assert_eq!(kept, wheel);
+    }
+
+    #[test]
+    fn the_wheel_on_a_fresh_install_seeds_and_binds() {
+        let (out, edit) = next_config_for(
+            Err(std::io::ErrorKind::NotFound.into()),
+            SEED,
+            &Graphics::default(),
+            &g29_wheel(None, true),
+            &mut Owned::default(),
+        )
+        .unwrap();
+        assert_eq!(edit, Some(MappingEdit::Wheel { changed: true }));
+        let parsed = parse_mapping(&mapping_of(&out)).unwrap();
+        assert!(crate::wheel::binds_virtual_wheel(&mapping_of(&out)));
+        assert!(parsed.feedback);
+    }
+
+    #[test]
+    fn the_backup_is_taken_once_and_never_replaced() {
+        let dir = temp("backup");
+        std::fs::create_dir_all(&dir).unwrap();
+        let config = dir.join("config.ini");
+        let player = player_config();
+        let path = backup(&config, Some(player.as_bytes())).unwrap().unwrap();
+        assert_eq!(path, dir.join("config.ini.srr-backup"));
+        assert_eq!(std::fs::read(&path).unwrap(), player.as_bytes());
+        // A later start (the file now holds the wheel's Mapping): kept.
+        assert_eq!(
+            backup(&config, Some(b"[GameController]\r\nMapping=x\r\n")).unwrap(),
+            None
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), player.as_bytes());
+        // No file before: nothing to keep.
+        let fresh = dir.join("other.ini");
+        assert_eq!(backup(&fresh, None).unwrap(), None);
+        assert!(!backup_path(&fresh).exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

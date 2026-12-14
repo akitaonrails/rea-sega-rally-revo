@@ -47,6 +47,7 @@ fn host(dxvk: bool, fake: &Fake, root: PathBuf) -> Host {
         directx_root: root,
         system_dirs: Vec::new(),
         start_download: Box::new(move |_| downloads.set(downloads.get() + 1)),
+        wheel_devices: Box::new(rea_launcher::wheel::rig::Fixed::default()),
     }
 }
 
@@ -96,7 +97,7 @@ fn ready(ui: &mut Harness<'static, Window>) {
 #[test]
 fn every_tab_renders_and_the_window_matches_the_option_table() {
     let (mut ui, _, _) = open(None, true, "parity");
-    for name in ["Picture", "Controls", "Play"] {
+    for name in ["Picture", "Controls", "Wheel", "Play"] {
         tab(&mut ui, name);
         assert!(testing::checked(&ui.get_by_role_and_label(Role::Tab, name)));
     }
@@ -503,4 +504,270 @@ fn display_mode_and_keys_reach_the_saved_file() {
         ui.query_by_label_contains("z is both accelerate and brake")
             .is_some()
     );
+}
+
+/// A Logitech G29 as DirectInput lists it, pedals resting.
+fn g29() -> rea_launcher::wheel::rig::Device {
+    use rea_launcher::wheel::{DeviceId, DeviceState, Kind};
+    let state = DeviceState {
+        axes: vec![0, 32_767, 32_767, 0, 0, 32_767, 0, 0],
+        buttons: vec![false; 25],
+    };
+    rea_launcher::wheel::rig::Device {
+        id: DeviceId {
+            name: "Logitech G29 Driving Force Racing Wheel USB".into(),
+            vid: 0x046d,
+            pid: 0xc24f,
+            guid: "{g29}".into(),
+        },
+        kind: Kind::Wheel,
+        axes: 8,
+        buttons: 25,
+        ffb: true,
+        initial: state.clone(),
+        state,
+    }
+}
+
+/// The window on its Wheel tab with a G29 attached, tall enough that the
+/// whole tab is in view; `calibration` is a `rea_wheel.ini` already beside
+/// `launcher.cfg`.
+fn wheel_window(
+    saved: Option<&str>,
+    calibration: Option<&str>,
+    name: &str,
+) -> (Harness<'static, Window>, PathBuf) {
+    let dir = temp(name);
+    if let Some(text) = calibration {
+        std::fs::write(dir.join(dinput::FILE), text).unwrap();
+    }
+    let fake = Fake {
+        downloads: Rc::new(Cell::new(0)),
+        rumbles: Rc::new(Cell::new(0)),
+    };
+    let mut host = host(true, &fake, dir.join("directx"));
+    host.wheel_devices = Box::new(rea_launcher::wheel::rig::Fixed {
+        devices: vec![g29()],
+        ..rea_launcher::wheel::rig::Fixed::default()
+    });
+    let window = Window::new(dir.join("launcher.cfg"), saved.map(str::to_string), host);
+    let mut ui = testing::harness_sized(
+        &PALETTE,
+        &METRICS,
+        egui::vec2(1280.0, 2600.0),
+        window,
+        |ui, window: &mut Window| window.draw(ui),
+    );
+    tab(&mut ui, "Wheel");
+    (ui, dir)
+}
+
+/// What a start gets from the window's saved `launcher.cfg` with the G29
+/// plugged in: the plan the launcher carries out.
+fn game_gets(ui: &Harness<'static, Window>, calibration: &str) -> srr_launcher::plan::Plan {
+    use srr_launcher::edition::{GameEditions, MAIN_NODVD_BUILD, SSE1_CLEAN_BUILD};
+    let text = ui.state().form.save("", None);
+    let (settings, warnings) = Settings::parse_file(&text);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let editions = GameEditions {
+        main: Some(Ok(&MAIN_NODVD_BUILD)),
+        sse1: Some(Ok(&SSE1_CLEAN_BUILD)),
+    };
+    let env = srr_launcher::plan::Env {
+        wine: true,
+        linux: true,
+        screen: Some((1920, 1080)),
+        runtime: r"C:\r".into(),
+        ..Default::default()
+    };
+    let start = srr_launcher::wheel::decide(&settings.wheel, calibration, || vec![g29()]);
+    srr_launcher::plan::plan(&settings, &editions, &env).with_wheel(
+        &start,
+        &settings.wheel,
+        calibration,
+    )
+}
+
+fn flags(args: &[&str]) -> Settings {
+    let cli = Settings::parse_args(args.iter().map(|a| a.to_string())).unwrap();
+    Settings::default().merged(cli.settings)
+}
+
+/// Every wheel control saves its `launcher.cfg` key as its flag spells it,
+/// and reaches the layer's `rea_wheel.ini` in the runtime.
+#[test]
+fn every_wheel_control_saves_what_its_flag_sets() {
+    let (mut ui, _) = wheel_window(None, None, "wheel-controls");
+    for (role, label, flag, value, line) in [
+        (Role::RadioButton, "On", "--wheel", "on", "mode = on"),
+        (
+            Role::RadioButton,
+            "900°",
+            "--wheel-lock",
+            "900",
+            "lock = 900",
+        ),
+        (
+            Role::RadioButton,
+            "4 %",
+            "--wheel-deadzone",
+            "4",
+            "deadzone = 4",
+        ),
+        (
+            Role::RadioButton,
+            "Mild",
+            "--wheel-curve",
+            "40",
+            "linearity = 40",
+        ),
+        (
+            Role::Switch,
+            "Invert throttle",
+            "--wheel-invert-throttle",
+            "on",
+            "invert_accel = on",
+        ),
+        (
+            Role::Switch,
+            "Invert brake",
+            "--wheel-invert-brake",
+            "on",
+            "invert_brake = on",
+        ),
+        (
+            Role::RadioButton,
+            "75 %",
+            "--wheel-ffb",
+            "75",
+            "ffb_strength = 75",
+        ),
+        (
+            Role::Switch,
+            "Reverse force feedback",
+            "--wheel-ffb-invert",
+            "on",
+            "ffb_invert = on",
+        ),
+    ] {
+        ui.get_by_role_and_label(role, label).click();
+        ui.run();
+        let text = ui.state().form.save("", None);
+        let saved = Settings::parse_file(&text).0;
+        let key = flag.trim_start_matches("--").replace('-', "_");
+        assert_eq!(
+            saved.wheel.value(&key),
+            flags(&[flag, value]).wheel.value(&key),
+            "{label}"
+        );
+        assert_eq!(saved.wheel, ui.state().wheel.setup, "{label}");
+        let plan = game_gets(&ui, "");
+        let layer = plan.wheel_ini.clone().unwrap_or_default();
+        assert!(layer.contains(line), "{label}: {line} in\n{layer}");
+    }
+    let plan = game_gets(&ui, "");
+    assert!(
+        plan.game_env
+            .contains(&(srr_launcher::wheel::MODE_ENV, "on".to_owned()))
+    );
+    assert!(matches!(
+        plan.controller,
+        srr_launcher::gamecfg::Controller::Wheel { ffb: true, .. }
+    ));
+}
+
+#[test]
+fn the_wheel_starts_at_auto_and_270_degrees_and_binds_the_g29() {
+    let (ui, _) = wheel_window(None, None, "wheel-defaults");
+    assert!(testing::checked(
+        &ui.get_by_role_and_label(Role::RadioButton, "270°")
+    ));
+    assert!(testing::checked(
+        &ui.get_by_role_and_label(Role::RadioButton, "Auto")
+    ));
+    assert!(ui.query_by_label(Window::IN_THE_GAME[0]).is_some());
+    let plan = game_gets(&ui, "");
+    assert!(plan.wheel_ini.as_deref().unwrap().contains("lock = 270"));
+    match plan.controller {
+        srr_launcher::gamecfg::Controller::Wheel { bindings, .. } => {
+            assert_eq!(
+                bindings,
+                srr_launcher::wheel::bindings(Some((0x046d, 0xc24f)))
+            )
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(
+        ui.state().wheel.calibration_text("").is_none(),
+        "nothing to save"
+    );
+}
+
+#[test]
+fn wheel_support_off_shows_nothing_else_and_saves_off() {
+    let (mut ui, _) = wheel_window(None, None, "wheel-off");
+    // The first "Off" is wheel support's; force feedback has none (0 %).
+    ui.get_all_by_role_and_label(Role::RadioButton, "Off")
+        .next()
+        .unwrap()
+        .click();
+    ui.run();
+    assert!(ui.query_by_label("Steering lock").is_none());
+    assert!(ui.query_by_label(Window::IN_THE_GAME[0]).is_none());
+    let plan = game_gets(&ui, "");
+    assert!(plan.wheel_ini.is_none());
+    assert!(matches!(
+        plan.controller,
+        srr_launcher::gamecfg::Controller::Pad { .. }
+    ));
+    assert!(ui.state().form.save("", None).contains("wheel = off"));
+}
+
+/// Play saves `launcher.cfg` with the wheel keys and keeps the pedal
+/// calibration beside it, the player's other lines kept; the runtime's
+/// `rea_wheel.ini` gets the calibration too.
+#[test]
+fn play_keeps_the_pedal_calibration_beside_launcher_cfg() {
+    let g29 = g29();
+    let profile = rea_launcher::wheel::dinput::Profile::guess(g29.id, &g29.initial, None);
+    let calibration = profile.to_cfg("# mine\n", "");
+    let (mut ui, dir) = wheel_window(
+        Some("wheel = on\nwheel_lock = 540\n"),
+        Some(&calibration),
+        "wheel-play",
+    );
+    assert!(testing::checked(
+        &ui.get_by_role_and_label(Role::RadioButton, "540°")
+    ));
+    ready(&mut ui);
+    ui.get_by_role_and_label(Role::Button, "Play").click();
+    ui.run();
+    assert_eq!(*ui.state().outcome.lock().unwrap(), Outcome::Play);
+    let text = std::fs::read_to_string(dir.join("launcher.cfg")).unwrap();
+    assert!(
+        text.contains("wheel = on") && text.contains("wheel_lock = 540"),
+        "{text}"
+    );
+    let saved = std::fs::read_to_string(dir.join(dinput::FILE)).unwrap();
+    assert!(saved.starts_with("# mine\n"), "{saved}");
+    assert!(!saved.contains("lock ="), "no settings in it: {saved}");
+    assert_eq!(
+        rea_launcher::wheel::dinput::Profile::from_cfg(&saved),
+        Some(profile.clone())
+    );
+    let layer = game_gets(&ui, &saved).wheel_ini.unwrap();
+    assert_eq!(
+        rea_launcher::wheel::dinput::Profile::from_cfg(&layer),
+        Some(profile)
+    );
+}
+
+/// LB/RB (and the window's tab cycling) reach the Wheel tab.
+#[test]
+fn the_tabs_cycle_through_the_wheel_tab() {
+    assert_eq!(Tab::Controls.step(1), Tab::Wheel);
+    assert_eq!(Tab::Wheel.step(1), Tab::Play);
+    assert_eq!(Tab::Play.step(-1), Tab::Wheel);
+    let names: Vec<&str> = Tab::NAMES.iter().map(|(_, name)| *name).collect();
+    assert_eq!(names, ["Play", "Picture", "Controls", "Wheel"]);
 }

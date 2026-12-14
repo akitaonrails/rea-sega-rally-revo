@@ -33,6 +33,7 @@ mod app {
     use rea_launcher::identify;
     use rea_launcher::ini::Owned;
     use rea_launcher::log::Log;
+    use rea_launcher::wheel::dinput;
     use rea_launcher::{cfg, download, fsx, paths};
     use rea_launcher_win32::gpu::Glx;
     use rea_launcher_win32::instance::Window;
@@ -41,7 +42,7 @@ mod app {
     use srr_launcher::config::{self, Settings};
     use srr_launcher::edition::{self, GameEditions};
     use srr_launcher::plan::{self, Env};
-    use srr_launcher::{directx, gamecfg, instance, patches, registry, runtime};
+    use srr_launcher::{directx, gamecfg, instance, patches, registry, runtime, wheel};
 
     use crate::ui;
 
@@ -164,29 +165,56 @@ mod app {
         Ok(())
     }
 
-    /// The close hook DLL next to the launcher (the zip, the AppImage).
-    fn hook_dll() -> Option<PathBuf> {
+    /// A DLL shipped next to the launcher (the zip, the AppImage).
+    fn bundled_dll(name: &str) -> Option<PathBuf> {
         launcher_dir()
-            .map(|dir| dir.join(registry::HOOK_DLL))
+            .map(|dir| dir.join(name))
             .filter(|path| path.is_file())
     }
 
-    /// Puts the close hook DLL next to the runtime exes, which import it:
-    /// it gives the game its registry key from HKCU.
-    fn install_hook_dll(runtime: &Path) -> Result<(), String> {
-        let source = hook_dll().ok_or_else(|| {
-            format!(
-                "{} is missing. Keep it next to SRRLauncher.exe (it comes in the same zip): \
-                 the game reads its language through it.",
-                registry::HOOK_DLL
-            )
-        })?;
-        let target = runtime.join(registry::HOOK_DLL);
+    /// The close hook DLL next to the launcher.
+    fn hook_dll() -> Option<PathBuf> {
+        bundled_dll(registry::HOOK_DLL)
+    }
+
+    /// What the game loses without the close hook DLL.
+    const HOOK_NEEDED: &str = "the game reads its language through it";
+
+    /// What the game loses without the wheel layer DLL.
+    const LAYER_NEEDED: &str =
+        "the game sees your wheel through it (or set Wheel support to Off to play without it)";
+
+    /// The message for a shipped DLL missing next to the launcher.
+    fn dll_missing(name: &str, what: &str) -> String {
+        format!(
+            "{name} is missing. Keep it next to SRRLauncher.exe (it comes in the same zip): {what}."
+        )
+    }
+
+    /// Puts a shipped DLL (`name`) next to the runtime exes, which import
+    /// it; `what` says what the game loses without it.
+    fn install_dll(runtime: &Path, name: &str, what: &str) -> Result<(), String> {
+        let source = bundled_dll(name).ok_or_else(|| dll_missing(name, what))?;
+        let target = runtime.join(name);
         if fs::read(&source).ok() != fs::read(&target).ok() {
             fsx::install_copy(&source, &target)
-                .map_err(|error| format!("cannot copy {}: {error}", registry::HOOK_DLL))?;
+                .map_err(|error| format!("cannot copy {name}: {error}"))?;
         }
         Ok(())
+    }
+
+    /// The Wheel tab's pedal calibration, beside `launcher.cfg`.
+    fn calibration_path() -> PathBuf {
+        settings_path().with_file_name(dinput::FILE)
+    }
+
+    /// Whether this start shows the game the virtual wheel (logged), with
+    /// the pedal calibration it was decided with ("" for none).
+    fn wheel_start(setup: &dinput::Setup) -> (wheel::Start, String) {
+        let calibration = fs::read_to_string(calibration_path()).unwrap_or_default();
+        let start = wheel::decide(setup, &calibration, rea_launcher_win32::dinput::list);
+        log_line(&start.describe(setup));
+        (start, calibration)
     }
 
     /// `--download-directx`: the window's DirectX download without the
@@ -380,6 +408,18 @@ mod app {
             .filter_map(|(name, known, bytes)| Some((name, known.and(bytes.as_deref())?)))
             .collect();
             let mut problems = registry::hook_problems(hook_dll().is_some(), &known);
+            // The wheel layer, when this start would show the game the wheel.
+            let (start, _) = wheel_start(&settings.wheel);
+            if start.shown {
+                if bundled_dll(wheel::DLL).is_none() {
+                    problems.push(dll_missing(wheel::DLL, LAYER_NEEDED));
+                }
+                for (name, bytes) in &known {
+                    if let Err(error) = wheel::with_layer(bytes) {
+                        problems.push(format!("{name}: {error}."));
+                    }
+                }
+            }
             let values = registry::values(settings.language.as_deref(), &registry::earlier());
             if let Err(text) = registry::write(&values) {
                 problems.push(text);
@@ -493,6 +533,10 @@ mod app {
                 },
             );
         }
+        // Right before the start: does the game see the virtual wheel? The
+        // layer, its file and config.ini's Mapping follow this one decision.
+        let (start, calibration) = wheel_start(&settings.wheel);
+        let plan = plan.with_wheel(&start, &settings.wheel, &calibration);
         for note in &plan.notes {
             log_line(note);
         }
@@ -511,6 +555,12 @@ mod app {
             // Last, so the patch sets see the game's own layout.
             let patched =
                 registry::with_hook(&patched).map_err(|error| format!("{name}: {error}"))?;
+            // While the game is shown the virtual wheel, the layer too.
+            let patched = if plan.wheel_ini.is_some() {
+                wheel::with_layer(&patched).map_err(|error| format!("{name}: {error}"))?
+            } else {
+                patched
+            };
             let target = runtime_dir.join(name);
             if fs::read(&target).ok().as_deref() != Some(&patched[..]) {
                 fsx::install(&target, &patched)
@@ -519,9 +569,16 @@ mod app {
             log_line(&format!(
                 "{name}: patches {}, imports {} (SHA-256 {})",
                 patches::names(sets),
-                registry::HOOK_DLL,
+                plan.imports().join(", "),
                 identify::hex(&identify::sha256(&patched))
             ));
+        }
+        // The wheel layer and its settings, before config.ini binds the
+        // wheel: a missing DLL stops here, with the player's file untouched.
+        if let Some(ini) = &plan.wheel_ini {
+            install_dll(&runtime_dir, wheel::DLL, LAYER_NEEDED)?;
+            fsx::install(&runtime_dir.join(dinput::FILE), ini)
+                .map_err(|error| format!("cannot write {}: {error}", dinput::FILE))?;
         }
         log_line(&format!("launch executable: {}", plan.launch));
         match plan.display {
@@ -562,29 +619,50 @@ mod app {
         let owned_path = runtime_dir.join(runtime::CONFIG_OWNED);
         let mut owned = Owned::load(&owned_path).unwrap_or_default();
         let seeded = config_read.is_err();
-        match gamecfg::next_config(
+        let before = config_read.as_ref().ok().cloned();
+        // The player's own Mapping from the backup, for a file that still
+        // binds the virtual wheel when nothing records it (owner decision
+        // 2026-12-14: the wheel's Mapping, the player's file backed up).
+        let backup_path = gamecfg::backup_path(&config_path);
+        let controller = match &plan.controller {
+            gamecfg::Controller::Pad { rumble, .. } => gamecfg::Controller::Pad {
+                rumble: *rumble,
+                fallback: fs::read(&backup_path)
+                    .ok()
+                    .and_then(|bytes| gamecfg::backup_mapping(&bytes)),
+            },
+            wheel => wheel.clone(),
+        };
+        match gamecfg::next_config_for(
             config_read,
             plan.seed,
             &plan.graphics,
-            plan.rumble,
+            &controller,
             &mut owned,
         ) {
-            Ok((bytes, rumble)) => {
+            Ok((bytes, edit)) => {
+                if let Some(gamecfg::MappingEdit::Wheel { changed: true }) = edit {
+                    match gamecfg::backup(&config_path, before.as_deref()) {
+                        Ok(Some(path)) => {
+                            log_line(&format!("config.ini: backed up to {}", path.display()))
+                        }
+                        Ok(None) => {}
+                        Err(error) => {
+                            return Err(format!(
+                                "cannot back up {} before writing the wheel's controls: {error}",
+                                config_path.display()
+                            ));
+                        }
+                    }
+                }
                 fsx::write_atomic(&config_path, bytes)
                     .map_err(|error| format!("cannot write {}: {error}", config_path.display()))?;
                 owned
                     .save(&owned_path)
                     .map_err(|error| format!("cannot save {}: {error}", owned_path.display()))?;
-                let rumble = match rumble {
-                    Some(gamecfg::RumbleEdit::Written) => "; rumble written",
-                    Some(gamecfg::RumbleEdit::Seeded) => "; rumble seeded",
-                    Some(gamecfg::RumbleEdit::Foreign) => {
-                        "; rumble: unknown mapping format, left as it is"
-                    }
-                    None => "",
-                };
+                let edit = edit.map_or(String::new(), |edit| format!("; {}", edit.describe()));
                 log_line(&format!(
-                    "config.ini: {} ({}x{}; set in launcher.cfg: {:?}{rumble})",
+                    "config.ini: {} ({}x{}; set in launcher.cfg: {:?}{edit})",
                     if seeded { "seeded" } else { "updated" },
                     plan.resolution.0,
                     plan.resolution.1,
@@ -597,7 +675,7 @@ mod app {
             )),
         }
 
-        install_hook_dll(&runtime_dir)?;
+        install_dll(&runtime_dir, registry::HOOK_DLL, HOOK_NEEDED)?;
         registry::write(&plan.registry)?;
         log_line(&format!(
             "registry: HKCU\\{} {}, read back; the game reads it there ({})",

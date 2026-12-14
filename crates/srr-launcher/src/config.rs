@@ -12,6 +12,7 @@ use rea_launcher::cfg::{
     self, ArgError, KeyStyle, Rejected, Resolution,
     spec::{self, Kind, OptionSpec, Value},
 };
+use rea_launcher::wheel::dinput::{Setup, options as wheel_options};
 
 /// The aspect the renderer gets. It follows the resolution: 16:9 and
 /// 16:10 are in the game's own tables; ultra-wide sizes get the aspect
@@ -371,6 +372,20 @@ pub const OPTIONS: &[OptionSpec] = &[
         "Your own keys as action=key pairs separated by commas, e.g. accelerate=up, brake=down; empty keeps the manual's keys. Actions: accelerate, brake, steer_left, steer_right, handbrake, shift_up, shift_down, camera, driver_names, class_up, class_down. Keys are named by their place on a US keyboard: a-z, 0-9, up, down, left, right, space, left_shift, right_ctrl, comma, numpad_8 and so on (the README lists them all).",
     )
     .with_example("accelerate=up, brake=down, steer_left=left, steer_right=right"),
+    // The Wheel tab (`rea_launcher::wheel::dinput::options`, issue #11): the
+    // virtual wheel the in-game layer shows the game, written into the
+    // game's `Mapping` while it is shown (`crate::wheel`).
+    wheel_options::WHEEL,
+    wheel_options::WHEEL_DEVICE,
+    wheel_options::WHEEL_PEDALS,
+    wheel_options::WHEEL_LOCK,
+    wheel_options::WHEEL_DEADZONE,
+    wheel_options::WHEEL_CURVE,
+    wheel_options::WHEEL_INVERT_THROTTLE,
+    wheel_options::WHEEL_INVERT_BRAKE,
+    wheel_options::WHEEL_FFB,
+    wheel_options::WHEEL_FFB_INVERT,
+    wheel_options::WHEEL_LOG,
     OptionSpec::new(
         "language",
         Kind::Choice(LANGUAGE_CHOICES),
@@ -423,6 +438,11 @@ pub const SWITCHES: [&str; 7] = {
     }
     flags
 };
+
+/// Whether `key` is one of the Wheel tab's options.
+pub fn is_wheel_key(key: &str) -> bool {
+    wheel_options::OPTIONS.iter().any(|row| row.key == key)
+}
 
 /// The option row for `key`.
 pub fn option(key: &str) -> &'static OptionSpec {
@@ -481,6 +501,11 @@ pub struct Settings {
     pub display_mode: Option<DisplayMode>,
     pub keys: Option<KeyMap>,
     pub language: Option<String>,
+    /// The Wheel tab's settings: the SDK's defaults (a 270° lock) with the
+    /// keys set here.
+    pub wheel: Setup,
+    /// The wheel keys set here, so a flag wins only for those.
+    pub wheel_keys: Vec<&'static str>,
 }
 
 /// A parsed command line: the one-run settings and the switches given.
@@ -579,6 +604,14 @@ pub fn run_kind(args: &[String]) -> Run {
 impl Settings {
     /// Takes one checked value (keys are the table's, aliases resolved).
     pub fn apply(&mut self, key: &str, value: Value) -> Result<(), Rejected> {
+        if self.wheel.apply(key, value) {
+            if let Some(row) = wheel_options::OPTIONS.iter().find(|row| row.key == key)
+                && !self.wheel_keys.contains(&row.key)
+            {
+                self.wheel_keys.push(row.key);
+            }
+            return Ok(());
+        }
         match (key, value) {
             ("game", Value::Text(path)) => self.game = Some(path.into()),
             ("runtime", Value::Text(path)) => self.runtime = Some(path.into()),
@@ -638,7 +671,7 @@ impl Settings {
             base.quality = Some(preset.quality);
             base.vsync = Some(preset.vsync);
         }
-        Settings {
+        let mut merged = Settings {
             game: over.game.or(base.game),
             runtime: over.runtime.or(base.runtime),
             look: over.look.or(base.look),
@@ -653,7 +686,16 @@ impl Settings {
             display_mode: over.display_mode.or(base.display_mode),
             keys: over.keys.or(base.keys),
             language: over.language.or(base.language),
+            wheel: base.wheel,
+            wheel_keys: base.wheel_keys,
+        };
+        for key in over.wheel_keys {
+            let text = over.wheel.value(key).unwrap_or_default();
+            if let Ok(value) = option(key).parse(&text) {
+                let _ = merged.apply(key, value);
+            }
         }
+        merged
     }
 
     /// The size the game runs at: the setting, or the landscape screen, or

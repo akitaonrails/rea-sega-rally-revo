@@ -16,6 +16,27 @@ Settings {
     display_mode: None,
     keys: None,
     language: None,
+    wheel: Setup {
+        mode: Auto,
+        wheel: WheelSettings {
+            lock: Degrees(
+                270,
+            ),
+            invert_accel: false,
+            invert_brake: false,
+            device: "",
+        },
+        pedals: "",
+        deadzone: 0,
+        linearity: 0,
+        ffb: FfbSettings {
+            strength: 50,
+            invert: false,
+            rumble: 100,
+        },
+        log: false,
+    },
+    wheel_keys: [],
 }
 
 ## environment
@@ -89,6 +110,7 @@ language = "Polish" (only when missing)
 
 ## game environment
 REA_REGISTRY=HKLM\SOFTWARE\Sega\SEGA Rally -> HKCU\Software\Sega\SEGA Rally
+REA_WHEEL_MODE=off
 
 ## dxvk.conf
 d3d9.maxFrameRate = 60

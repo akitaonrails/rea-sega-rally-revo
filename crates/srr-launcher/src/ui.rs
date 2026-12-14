@@ -9,11 +9,14 @@ use std::time::Duration;
 use rea_launcher::cfg;
 use rea_launcher::download::{self, Job};
 use rea_launcher::fsx;
+use rea_launcher::wheel::dinput;
+use rea_launcher::wheel::rig::WheelDevices;
 use rea_launcher_ui::download::{Download, DownloadAction, DownloadState, download_row};
 use rea_launcher_ui::egui::{self, Align2, Key, Rect, Response, TextureHandle, pos2, vec2};
 use rea_launcher_ui::pad::{self, Nav, PadNav};
 use rea_launcher_ui::spec::{RowOptions, mark_rendered, spec_row_with};
 use rea_launcher_ui::theme::{body, decal, semibold};
+use rea_launcher_ui::wheel::WheelTab;
 use rea_launcher_ui::widgets::{self, Crop, LookCard};
 use rea_launcher_ui::window::Layout;
 use srr_launcher::config::{self, AntiAliasing, Aspect, DisplayMode, FrameLimit, KeyMap, Quality};
@@ -51,6 +54,9 @@ pub struct Host {
     pub system_dirs: Vec<PathBuf>,
     /// Starts the DirectX download on a worker thread.
     pub start_download: Box<dyn Fn(Arc<Job>)>,
+    /// The controllers the Wheel tab shows: DirectInput on Windows and
+    /// under Wine, a fixed list in the tests.
+    pub wheel_devices: Box<dyn WheelDevices>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -58,14 +64,16 @@ pub enum Tab {
     Play,
     Picture,
     Controls,
+    Wheel,
 }
 
 impl Tab {
-    const ALL: [Tab; 3] = [Tab::Play, Tab::Picture, Tab::Controls];
-    const NAMES: [(Tab, &str); 3] = [
+    const ALL: [Tab; 4] = [Tab::Play, Tab::Picture, Tab::Controls, Tab::Wheel];
+    const NAMES: [(Tab, &str); 4] = [
         (Tab::Play, "Play"),
         (Tab::Picture, "Picture"),
         (Tab::Controls, "Controls"),
+        (Tab::Wheel, "Wheel"),
     ];
 
     fn step(self, by: isize) -> Tab {
@@ -126,6 +134,9 @@ pub struct Window {
     download: Option<Arc<Job>>,
     /// A close was held back once because the download was running.
     close_held: bool,
+    /// The Wheel tab, over the `wheel*` options and the pedal calibration
+    /// it keeps in `rea_wheel.ini` beside `launcher.cfg`.
+    pub wheel: WheelTab,
     pub outcome: Arc<Mutex<Outcome>>,
 }
 
@@ -134,6 +145,8 @@ impl Window {
         let form = Form::from_file(saved.as_deref(), host.screen);
         let text = saved.unwrap_or_else(config::template);
         let check = check_game(&form.game);
+        let calibration = std::fs::read_to_string(path.with_file_name(dinput::FILE)).ok();
+        let wheel = WheelTab::new(form.wheel.clone(), calibration.as_deref());
         Window {
             checked: form.game.clone(),
             check,
@@ -150,6 +163,7 @@ impl Window {
             pending: Vec::new(),
             download: None,
             close_held: false,
+            wheel,
             outcome: Arc::new(Mutex::new(Outcome::Closed)),
         }
     }
@@ -232,7 +246,16 @@ impl Window {
         // A folder without the clean SSE1 exe only skips the fix at launch;
         // the saved choice stays for when the clean exe is there.
         let saved = self.form.save(&self.text, self.host.screen);
-        match fsx::write_atomic(&self.path, saved) {
+        // The pedal calibration goes beside launcher.cfg, its other lines kept.
+        let calibration_path = self.path.with_file_name(dinput::FILE);
+        let existing = std::fs::read_to_string(&calibration_path).unwrap_or_default();
+        let written = fsx::write_atomic(&self.path, saved).and_then(|()| {
+            match self.wheel.calibration_text(&existing) {
+                Some(text) => fsx::write_atomic(&calibration_path, text),
+                None => Ok(()),
+            }
+        });
+        match written {
             Ok(()) => {
                 *self.outcome.lock().unwrap_or_else(|e| e.into_inner()) = Outcome::Play;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -288,6 +311,7 @@ impl Window {
                 Tab::Play => self.play_tab(ui),
                 Tab::Picture => self.picture_tab(ui),
                 Tab::Controls => self.controls_tab(ui),
+                Tab::Wheel => self.wheel_tab(ui),
             });
         });
         let downloading = self.downloading();
@@ -678,6 +702,43 @@ impl Window {
             "This window works with the pad too: d-pad to move, A to change a setting, \
              LB/RB for tabs, Start to play.",
         );
+        ui.add_space(12.0);
+
+        widgets::heading(ui, "Wheels");
+        widgets::note(
+            ui,
+            "Set up a steering wheel and pedals in the Wheel tab. The launcher sets the game's \
+             controls for them.",
+        );
+    }
+
+    /// What the Wheel tab says the game gets while it sees the wheel: one
+    /// job per line (the bindings, their limit, the player's own settings).
+    pub const IN_THE_GAME: [&str; 3] = [
+        "The launcher sets the game's controls for the wheel: steering on the wheel, \
+         accelerator and brake on the pedals, gear changes on the paddles, and handbrake, \
+         camera, look back, driver names and pause on its buttons.",
+        "The game reads both pedals as one axis, so pressing both at once cancels them out.",
+        "The launcher keeps a backup of your own controller settings and puts them back \
+         when you play without the wheel.",
+    ];
+
+    /// The SDK's Wheel tab (its controls are the `wheel*` options', each
+    /// marking its key for the parity test), then what the game gets from
+    /// the wheel.
+    fn wheel_tab(&mut self, ui: &mut egui::Ui) {
+        self.wheel.draw(ui, &mut *self.host.wheel_devices);
+        self.form.wheel = self.wheel.setup.clone();
+        if self.wheel.setup.mode == rea_launcher::wheel::dinput::Mode::Off {
+            return;
+        }
+        // Spaced as the SDK's own sections above it.
+        ui.add_space(14.0);
+        widgets::heading(ui, "In the game");
+        ui.add_space(4.0);
+        for line in Self::IN_THE_GAME {
+            widgets::note(ui, line);
+        }
     }
 }
 
@@ -796,6 +857,7 @@ mod native {
                     });
                 })
             },
+            wheel_devices: Box::new(rea_launcher_win32::dinput::DirectInput::start()),
         };
         let window = Window::new(settings_path.to_path_buf(), saved.map(str::to_string), host);
         let outcome = window.outcome.clone();

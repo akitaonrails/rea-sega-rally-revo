@@ -75,6 +75,57 @@
 # Values: text.
 #keys = accelerate=up, brake=down, steer_left=left, steer_right=right
 
+# Show the game one wheel made from your wheel and pedals: auto when a wheel
+# is plugged in as the game starts.
+# Values: auto, on or off.
+#wheel =
+
+# The wheel to drive with, by its DirectInput instance GUID; empty picks
+# one.
+# Values: text.
+#wheel_device =
+
+# Separate pedals, by their DirectInput instance GUID; empty uses the
+# calibrated pedals or the wheel's own.
+# Values: text.
+#wheel_pedals =
+
+# How far you turn the wheel for full lock in the game. Full is the wheel's
+# whole rotation.
+# Values: 180, 270, 360, 540, 900 or full.
+#wheel_lock =
+
+# A small band in the centre that does nothing (percent), for a wheel that
+# drifts.
+# Values: 0 to 25.
+#wheel_deadzone =
+
+# 0 steers as much as you turn; up to 100 softens small turns near the
+# centre.
+# Values: 0 to 100.
+#wheel_curve =
+
+# For a throttle that reads backwards.
+# Values: on or off.
+#wheel_invert_throttle =
+
+# For a brake that reads backwards.
+# Values: on or off.
+#wheel_invert_brake =
+
+# How hard the wheel pushes back in the game (percent; 0 is off). Go lower
+# on a direct-drive wheel.
+# Values: 0 to 100.
+#wheel_ffb =
+
+# Only for a wheel that pulls the wrong way.
+# Values: on or off.
+#wheel_ffb_invert =
+
+# Write rea_wheel.log next to the game, for bug reports.
+# Values: on or off.
+#wheel_log =
+
 # The language of the game's menus.
 # Values: English, French, German, Spanish, Italian or Polish.
 #language =

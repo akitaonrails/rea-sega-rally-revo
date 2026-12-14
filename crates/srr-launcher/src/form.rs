@@ -6,6 +6,7 @@ pub use rea_launcher::display::STEAM_DECK_SCREEN;
 
 pub use crate::config::Look;
 use crate::config::{self, AntiAliasing, DisplayMode, FrameLimit, Quality, Settings};
+use rea_launcher::wheel::dinput::Setup;
 
 /// The picture values a look sets; `resolution: None` is Auto (the
 /// screen's size).
@@ -60,6 +61,9 @@ pub struct Form {
     /// The `keys` text as typed (checked by `keys::KeyMap::parse`).
     pub keys: String,
     pub language: String,
+    /// The Wheel tab's settings (the window's `WheelTab` keeps them in
+    /// step).
+    pub wheel: Setup,
 }
 
 impl Form {
@@ -85,6 +89,7 @@ impl Form {
             display_mode: settings.effective_display_mode(),
             keys: settings.effective_keys().text(),
             language: settings.effective_language().to_string(),
+            wheel: settings.wheel.clone(),
         }
     }
 
@@ -171,9 +176,10 @@ impl Form {
             ("language", self.language.clone()),
         ];
         let text = spec::retire_removed(text, config::OPTIONS);
-        values
+        let text = values
             .iter()
-            .fold(text, |out, (key, value)| config::set_key(&out, key, value))
+            .fold(text, |out, (key, value)| config::set_key(&out, key, value));
+        self.wheel.to_launcher_cfg(&text)
     }
 }
 

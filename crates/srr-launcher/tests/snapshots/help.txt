@@ -15,6 +15,17 @@ SRRLauncher [options]
   --stutter-fix on|off                                     Stutter fix
   --rumble on|off                                          Pad rumble
   --keys <text>                                            Keyboard keys
+  --wheel auto|on|off                                      Wheel support
+  --wheel-device <guid>                                    Wheel
+  --wheel-pedals <guid>                                    Pedals
+  --wheel-lock 180|270|360|540|900|full                    Steering lock
+  --wheel-deadzone <0-25>                                  Deadzone
+  --wheel-curve <0-100>                                    Curve
+  --wheel-invert-throttle on|off                           Invert throttle
+  --wheel-invert-brake on|off                              Invert brake
+  --wheel-ffb <0-100>                                      FFB strength
+  --wheel-ffb-invert on|off                                Reverse force feedback
+  --wheel-log on|off                                       Wheel log
   --language English|French|German|Spanish|Italian|Polish  Language
   --check                                                  check the game folder and exit (exit code 1 if it cannot play)
   --setup                                                  prepare the private copy and the game's settings, without playing

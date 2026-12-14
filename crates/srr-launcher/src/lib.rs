@@ -11,3 +11,4 @@ pub mod patches;
 pub mod plan;
 pub mod registry;
 pub mod runtime;
+pub mod wheel;

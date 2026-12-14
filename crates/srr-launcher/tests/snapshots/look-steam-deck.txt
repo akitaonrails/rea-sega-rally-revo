@@ -45,6 +45,37 @@ Settings {
     language: Some(
         "English",
     ),
+    wheel: Setup {
+        mode: Auto,
+        wheel: WheelSettings {
+            lock: Degrees(
+                270,
+            ),
+            invert_accel: false,
+            invert_brake: false,
+            device: "",
+        },
+        pedals: "",
+        deadzone: 0,
+        linearity: 0,
+        ffb: FfbSettings {
+            strength: 50,
+            invert: false,
+            rumble: 100,
+        },
+        log: false,
+    },
+    wheel_keys: [
+        "wheel",
+        "wheel_lock",
+        "wheel_deadzone",
+        "wheel_curve",
+        "wheel_invert_throttle",
+        "wheel_invert_brake",
+        "wheel_ffb",
+        "wheel_ffb_invert",
+        "wheel_log",
+    ],
 }
 
 ## environment
@@ -113,6 +144,7 @@ language = "English"
 
 ## game environment
 REA_REGISTRY=HKLM\SOFTWARE\Sega\SEGA Rally -> HKCU\Software\Sega\SEGA Rally
+REA_WHEEL_MODE=off
 
 ## dxvk.conf
 d3d9.maxFrameRate = 60

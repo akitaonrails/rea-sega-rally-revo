@@ -1,7 +1,9 @@
 //! Env-gated (`SRR_GAME_DIR=<the game folder>`; never committed): the
 //! close hook import goes into the runtime copies of the owner's real
 //! executables after every patch set a launch can apply, the result still
-//! parses, imports the DLL once, and a second pass leaves it unchanged.
+//! parses, imports the DLL once, and a second pass leaves it unchanged; the
+//! wheel layer's import (a start that shows the virtual wheel) goes in after
+//! it the same way.
 
 use std::path::PathBuf;
 
@@ -9,14 +11,14 @@ use rea_launcher::pe::{self, Pe};
 use srr_launcher::config::Settings;
 use srr_launcher::edition::{GameEditions, MAIN_EXE, SSE1_EXE};
 use srr_launcher::plan::{self, Env};
-use srr_launcher::{patches, registry};
+use srr_launcher::{patches, registry, wheel};
 
 fn game_dir() -> Option<PathBuf> {
     std::env::var_os("SRR_GAME_DIR").map(PathBuf::from)
 }
 
 #[test]
-fn real_game_exes_take_the_hook_import_after_every_patch_set() {
+fn real_game_exes_take_the_hook_and_layer_imports_after_every_patch_set() {
     let Some(dir) = game_dir() else {
         eprintln!("SRR_GAME_DIR not set; skipped");
         return;
@@ -86,6 +88,22 @@ fn real_game_exes_take_the_hook_import_after_every_patch_set() {
                 }
             }
             assert_eq!(after.image_base, before.image_base);
+            // The wheel layer after the hook: both imported once, the
+            // game's imports kept, and a second pass changes nothing.
+            let layered = wheel::with_layer(&hooked).unwrap();
+            assert_eq!(wheel::with_layer(&layered).unwrap(), layered, "{name}");
+            let imports = pe::edit::imports(&layered).unwrap();
+            for dll in [registry::HOOK_DLL, wheel::DLL] {
+                let count = imports
+                    .iter()
+                    .filter(|i| i.dll.eq_ignore_ascii_case(dll))
+                    .count();
+                assert_eq!(count, 1, "{name}: {dll}");
+            }
+            for import in pe::edit::imports(&hooked).unwrap() {
+                assert!(imports.contains(&import), "{name}: {import:?}");
+            }
+            assert_eq!(Pe::parse(&layered).unwrap().image_base, before.image_base);
             checked += 1;
         }
     }
