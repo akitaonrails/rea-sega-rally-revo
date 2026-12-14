@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.7.0 - 2026-12-14
+
 ### Added
 
 - **Auto-exposure toggle (`auto_exposure` / `--auto-exposure`, Picture:
