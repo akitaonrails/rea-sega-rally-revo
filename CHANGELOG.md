@@ -2,6 +2,45 @@
 
 ## Unreleased
 
+### Added
+
+- **Retail v1.0 DVD detection**: when pointed at an unpatched retail DVD
+  install (`SEGA Rally.exe` `1fbfd4c8...` or `SEGA Rally_SSE1.exe`
+  `53996215...`), the launcher now explains that the folder is v1.0 and asks
+  for Sega's official v4.06 update patch
+  ([#11](https://github.com/akitaonrails/rea-sega-rally-revo/issues/11)).
+- **LAN multiplayer instructions**: documented the game's built-in
+  **Multiplayer -> LAN** mode and its required firewall ports (`UDP 50000`
+  discovery broadcast and `UDP 3074` session traffic) in `README.md`
+  ([#13](https://github.com/akitaonrails/rea-sega-rally-revo/issues/13)).
+
+### Fixed
+
+- **Windows 11 OneDrive `Documents` and `Press Any Button` crash**: the
+  launcher now resolves `Documents` and `Public Documents` through the
+  Windows Shell known-folder API (`rea-launcher-sdk` v0.16.0, carrying over
+  any `config.ini` an earlier release wrote under `%USERPROFILE%\Documents`)
+  so OneDrive Known Folder Move no longer leaves the game reading a
+  different `config.ini`. In addition, `patches::WHEEL` guards the title
+  screen's `Press Any Button` handler (`0x0066EB44`) so pressing a keyboard
+  key while an unconfigured DirectInput controller is plugged in no longer
+  crashes at `0x0066EC20`
+  ([#14](https://github.com/akitaonrails/rea-sega-rally-revo/issues/14)).
+- **Steering-wheel force feedback and menu navigation (`patches::WHEEL`)**:
+  bypassed the hidden save-profile FFB multiplier (`0x005CF1BA`,
+  `ds:0xB41B78`) that could mute race force feedback to `0.0` with no PC UI
+  to re-enable it, and bound the wheel's D-pad (`POV 14..17`), face buttons
+  (Confirm on Cross/A, Back on Circle/B), and paddles (menu tabs) in the
+  DirectInput menu table (`0x0066E070`) while keeping pedals on throttle and
+  brake in races
+  ([#11](https://github.com/akitaonrails/rea-sega-rally-revo/issues/11)).
+
+### Changed
+
+- Updated `rea-launcher-sdk` to `v0.16.0` (Logitech RS50 `046d:c276`
+  support, Logitech dual-clutch rim pedal selection, and Windows known-folder
+  resolution).
+
 ## v0.8.0 - 2026-12-14
 
 ### Added

@@ -647,6 +647,132 @@ pub fn steady_exposure_set(build: [u8; 32]) -> Option<&'static PatchSet> {
     (build == SSE1_CLEAN).then_some(&STEADY_EXPOSURE)
 }
 
+/// Three wheel and DirectInput controller fixes in the clean SSE1 build
+/// (issues #11 and #14):
+///
+/// 1. **Race force-feedback profile scale (`0x005CF1BA`)**: the race FFB loop
+///    (`0x005CF170..0x005CF55E`) reads `ds:0xB41B78[player]` (`0 -> 1.0f`,
+///    `1 -> 0.6f`, `2 -> 0.0f`), a save-profile setting whose console
+///    `Options -> Controller` page was stripped from the PC UI
+///    (`docs/RESEARCH.md`). When a save slot holds `2`, both the Sine
+///    (`0x005CF2EB`) and ConstantForce (`0x005CF4F7`) magnitudes are
+///    multiplied by `0.0f` every frame regardless of `config.ini` or the
+///    Wheel tab's strength. Jumping straight to `0x005CF1D1` (`1.0f`) lets
+///    `config.ini`'s feedback flag (`ds:0x785B0C`) and `rea_dinput.dll`'s
+///    `ffb_strength` control force feedback directly.
+/// 2. **Press Any Button DirectInput GUID mismatch guard (`0x0066EB44`)**:
+///    when a keyboard key (`[edi+0xD] == 1`) is pressed while any DirectInput
+///    device (`[eax+0xD] == 0`) is attached, `0x0066EB44` unconditionally
+///    promotes that device and calls `0x0066E250(eax)`. If the device's
+///    instance GUID does not match `config.ini`'s `Mapping`, `0x0066E250`
+///    returns `-1`, leaving `[esp+0x10] = -1` and crashing at `0x0066EC20`
+///    (issue #14). The cave at `WHEEL_CAVE + 0` checks for `-1` and keeps the
+///    pressed keyboard slot (`[esp+0x10] = 2`) when no configured DirectInput
+///    mapping matches.
+/// 3. **DirectInput wheel menu buttons and D-pad (`0x0066E070`)**:
+///    `0x0066DF20` fills the 89-action DirectInput table at `0x007249A8` from
+///    the 11 `Mapping` words at `0x00785B0E..0x00785B22`, leaving Menu Up/Down
+///    (`0x00724A5C`/`0x00724A64`) unbound (`0x3E7`), Menu Confirm
+///    (`0x00724A78`, slot 52) on `Accelerate` (`Y+`), and Menu Back
+///    (`0x00724A98`, slot 60) on `Brake` (`Y-`), while in-race driving reads
+///    separate pedal slots (`25/29` and `27/31`). Right before `rep movsd` at
+///    `0x0066E070`, `WHEEL_CAVE + 32` binds Menu Up/Down/Left/Right to
+///    DirectInput POV `14..17`, Menu Confirm to `Handbrake` (`ds:0x785B12`,
+///    `face.a` / Cross), Menu Back to `ToggleDriverName` (`ds:0x785B1C`,
+///    `face.b` / Circle), Menu X/Y to `LookBack`/`CameraChange`, and Tab
+///    Left/Right to `GearDownshift`/`GearUpshift` (issue #11).
+const FFB_PROFILE_SCALE: u32 = 0x005C_F1BA;
+/// `sub eax, ebp; je 0x005CF1D1` in the race FFB loop.
+const FFB_PROFILE_ORIGINAL: [u8; 4] = [0x2B, 0xC5, 0x74, 0x13];
+/// `jmp 0x005CF1D1; nop; nop`: always load `1.0f` (`ds:0x006CF5FC`) when FFB is on.
+const FFB_PROFILE_PATCHED: [u8; 4] = [0xEB, 0x15, 0x90, 0x90];
+
+const PRESS_ANY_PROMOTE: u32 = 0x0066_EB44;
+/// `push eax; mov ebp, eax; call 0x0066E250`.
+const PRESS_ANY_ORIGINAL: [u8; 8] = [0x50, 0x8B, 0xE8, 0xE8, 0x04, 0xF7, 0xFF, 0xFF];
+
+const MENU_ACTION_COPY: u32 = 0x0066_E070;
+/// `mov edx, dword ptr ds:[0x00785B24]` right before `rep movsd` into `[edx+0xC]`.
+const MENU_ACTION_ORIGINAL: [u8; 6] = [0x8B, 0x15, 0x24, 0x5B, 0x78, 0x00];
+
+/// `.text` slack after `KEYS_SSE1` (`0x0068_5300 + 272 = 0x0068_5410`).
+pub const WHEEL_CAVE: u32 = 0x0068_5420;
+pub const WHEEL_CAVE_LEN: usize = 189;
+const WHEEL_MENU_AT: u32 = 32;
+
+const fn press_any_patched() -> [u8; 8] {
+    let j = branch(0xE9, PRESS_ANY_PROMOTE, WHEEL_CAVE);
+    [j[0], j[1], j[2], j[3], j[4], 0x90, 0x90, 0x90]
+}
+
+const fn menu_action_patched() -> [u8; 6] {
+    let j = branch(0xE9, MENU_ACTION_COPY, WHEEL_CAVE + WHEEL_MENU_AT);
+    [j[0], j[1], j[2], j[3], j[4], 0x90]
+}
+
+const WHEEL_CAVE_BYTES: [u8; WHEEL_CAVE_LEN] = [
+    // +0: Press Any Button DirectInput slot guard -> 0x0066EB55
+    0x50, 0x50, 0xE8, 0x29, 0x8E, 0xFE, 0xFF, 0x83, 0xC4, 0x04, 0x59, 0x83, 0xF8, 0xFF, 0x74, 0x08,
+    0x89, 0xCD, 0x89, 0xCF, 0x89, 0x44, 0x24, 0x10, 0xE9, 0x18, 0x97, 0xFE, 0xFF, 0xCC, 0xCC, 0xCC,
+    // +32: DirectInput wheel menu buttons and POV D-pad -> 0x0066E076
+    0xC7, 0x05, 0x5C, 0x4A, 0x72, 0x00, 0x0E, 0x00, 0x00, 0x00, 0xC7, 0x05, 0x64, 0x4A, 0x72, 0x00,
+    0x0F, 0x00, 0x00, 0x00, 0x81, 0x3D, 0x6C, 0x4A, 0x72, 0x00, 0xE7, 0x03, 0x00, 0x00, 0x75, 0x0A,
+    0xC7, 0x05, 0x6C, 0x4A, 0x72, 0x00, 0x10, 0x00, 0x00, 0x00, 0x81, 0x3D, 0x74, 0x4A, 0x72, 0x00,
+    0xE7, 0x03, 0x00, 0x00, 0x75, 0x0A, 0xC7, 0x05, 0x74, 0x4A, 0x72, 0x00, 0x11, 0x00, 0x00, 0x00,
+    0xA1, 0x78, 0x4A, 0x72, 0x00, 0xA3, 0x7C, 0x4A, 0x72, 0x00, 0x0F, 0xB7, 0x05, 0x12, 0x5B, 0x78,
+    0x00, 0xA3, 0x78, 0x4A, 0x72, 0x00, 0x0F, 0xB7, 0x05, 0x1C, 0x5B, 0x78, 0x00, 0xA3, 0x98, 0x4A,
+    0x72, 0x00, 0x0F, 0xB7, 0x05, 0x16, 0x5B, 0x78, 0x00, 0xA3, 0x80, 0x4A, 0x72, 0x00, 0x0F, 0xB7,
+    0x05, 0x14, 0x5B, 0x78, 0x00, 0xA3, 0x84, 0x4A, 0x72, 0x00, 0x0F, 0xB7, 0x05, 0x1A, 0x5B, 0x78,
+    0x00, 0xA3, 0x88, 0x4A, 0x72, 0x00, 0x0F, 0xB7, 0x05, 0x18, 0x5B, 0x78, 0x00, 0xA3, 0x8C, 0x4A,
+    0x72, 0x00, 0x8B, 0x15, 0x24, 0x5B, 0x78, 0x00, 0xE9, 0x99, 0x8B, 0xFE, 0xFF,
+];
+
+const ZERO_WHEEL_CAVE: [u8; WHEEL_CAVE_LEN] = [0; WHEEL_CAVE_LEN];
+
+/// Wheel force-feedback, menu-button, and DirectInput title-screen fixes (clean SSE1).
+pub const WHEEL: PatchSet = PatchSet {
+    name: "wheel",
+    summary: "DirectInput wheels get full race force feedback, D-pad and face-button menu controls, and safe Press Any Button fallback",
+    editions: &[SSE1_CLEAN],
+    sites: &[
+        PatchSite {
+            at: At::Va(FFB_PROFILE_SCALE),
+            original: &FFB_PROFILE_ORIGINAL,
+            patched: &FFB_PROFILE_PATCHED,
+            note: "race FFB loop: bypass hidden save-profile multiplier 0xB41B78 so FFB strength is never muted to 0.0",
+        },
+        PatchSite {
+            at: At::Va(PRESS_ANY_PROMOTE),
+            original: &PRESS_ANY_ORIGINAL,
+            patched: &press_any_patched(),
+            note: "title Press Any Button: jump to wheel cave so an unconfigured DirectInput device (-1) keeps keyboard active instead of crashing",
+        },
+        PatchSite {
+            at: At::Va(MENU_ACTION_COPY),
+            original: &MENU_ACTION_ORIGINAL,
+            patched: &menu_action_patched(),
+            note: "DirectInput mapping table: populate POV D-pad and face-button menu actions before copying to player slot",
+        },
+        PatchSite {
+            at: At::Va(WHEEL_CAVE),
+            original: &ZERO_WHEEL_CAVE,
+            patched: &WHEEL_CAVE_BYTES,
+            note: "wheel cave: Press Any Button -1 guard (+0) and DirectInput menu/POV action setup (+32)",
+        },
+    ],
+    caves: &[PatchCave {
+        name: "wheel",
+        at: At::Va(WHEEL_CAVE),
+        len: WHEEL_CAVE_LEN,
+    }],
+    results: &[],
+};
+
+/// The wheel and DirectInput safety set for a build, `None` for a build without one.
+pub fn wheel_set(build: [u8; 32]) -> Option<&'static PatchSet> {
+    (build == SSE1_CLEAN).then_some(&WHEEL)
+}
+
 /// The addresses and the two sets of a build that has them.
 fn build_of(build: [u8; 32]) -> Option<(&'static Build, &'static PatchSet, &'static PatchSet)> {
     if build == SSE1_CLEAN {
@@ -674,10 +800,11 @@ pub fn keys_set(build: [u8; 32]) -> Option<&'static PatchSet> {
 }
 
 /// Every set, for docs and the real-game test.
-pub const ALL: [&PatchSet; 12] = [
+pub const ALL: [&PatchSet; 13] = [
     &PACER,
     &TIMER,
     &VIDEO,
+    &WHEEL,
     &STEADY_EXPOSURE,
     &ASPECT_21_SSE1,
     &ASPECT_32_SSE1,
@@ -1027,6 +1154,48 @@ mod tests {
     }
 
     #[test]
+    fn the_wheel_set_guards_title_input_ffb_and_menu_buttons() {
+        assert_eq!(WHEEL.name, "wheel");
+        assert_eq!(WHEEL.editions, &[SSE1_CLEAN]);
+        assert_eq!(wheel_set(SSE1_CLEAN), Some(&WHEEL));
+        assert_eq!(wheel_set(SSE1_PACER), None);
+        assert_eq!(wheel_set(MAIN_NODVD), None);
+        let site = |va: u32| {
+            WHEEL
+                .sites
+                .iter()
+                .find(|s| s.at == At::Va(va))
+                .unwrap_or_else(|| panic!("no site at {va:#x}"))
+        };
+        let ffb = site(0x005C_F1BA);
+        assert_eq!(ffb.original, &[0x2B, 0xC5, 0x74, 0x13]);
+        assert_eq!(ffb.patched, &[0xEB, 0x15, 0x90, 0x90]);
+        let press_any = site(0x0066_EB44);
+        assert_eq!(target(press_any.patched, 0x0066_EB44), WHEEL_CAVE);
+        let menu = site(0x0066_E070);
+        assert_eq!(
+            target(menu.patched, 0x0066_E070),
+            WHEEL_CAVE + WHEEL_MENU_AT
+        );
+        let cave = site(WHEEL_CAVE).patched;
+        assert_eq!(cave.len(), WHEEL_CAVE_LEN);
+        assert_eq!(target(&cave[2..], WHEEL_CAVE + 2), 0x0066_E250);
+        assert_eq!(target(&cave[24..], WHEEL_CAVE + 24), 0x0066_EB55);
+        assert_eq!(
+            target(
+                &cave[WHEEL_CAVE_LEN - 5..],
+                WHEEL_CAVE + WHEEL_CAVE_LEN as u32 - 5
+            ),
+            0x0066_E076
+        );
+        const {
+            assert!(WHEEL_CAVE >= SSE1.key_cave + KEY_CAVE_LEN as u32);
+            assert!(WHEEL_CAVE + WHEEL_CAVE_LEN as u32 <= 0x0068_6000);
+        }
+        assert!(ALL.contains(&&WHEEL));
+    }
+
+    #[test]
     fn the_site_table_describes_itself() {
         let rows = patch::describe(&ASPECT_21_SSE1, None).unwrap();
         let table = patch::to_markdown(&rows);
@@ -1044,13 +1213,14 @@ mod tests {
         // The two ratios share their sites, so they are checked apart.
         testing::assert_real_game("SRR_GAME_DIR", &[&PACER, &ASPECT_21_SSE1, &ASPECT_21_MAIN]);
         testing::assert_real_game("SRR_GAME_DIR", &[&ASPECT_32_SSE1, &ASPECT_32_MAIN]);
-        // Borderless and keys together with the pacer and an aspect set.
+        // Borderless, wheel, and keys together with the pacer and an aspect set.
         testing::assert_real_game(
             "SRR_GAME_DIR",
             &[
                 &PACER,
                 &TIMER,
                 &VIDEO,
+                &WHEEL,
                 &STEADY_EXPOSURE,
                 &ASPECT_21_SSE1,
                 &BORDERLESS_SSE1,

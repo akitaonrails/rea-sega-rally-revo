@@ -488,23 +488,31 @@ mod app {
             log_line(line);
         }
 
-        // The game's own configuration, written the way the original .NET
-        // launcher would have written it.
-        let profile = std::env::var_os("USERPROFILE")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
-            .ok_or("cannot locate the profile folder")?;
-        let public = std::env::var_os("PUBLIC")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                profile
-                    .parent()
-                    .map(|parent| parent.join("Public"))
-                    .unwrap_or_else(|| profile.clone())
-            });
-        let documents = gamecfg::documents_paths(&profile, &public);
+        // The game's own configuration, written to the real Windows Documents
+        // and Public Documents known folders (issue #14: OneDrive Known Folder
+        // Move redirects Documents away from %USERPROFILE%\Documents).
+        let documents_dir = rea_launcher_win32::known_folder::documents()
+            .ok_or("cannot locate the Documents folder")?;
+        let public_documents_dir = rea_launcher_win32::known_folder::public_documents()
+            .unwrap_or_else(|| documents_dir.clone());
+        let documents = gamecfg::documents_paths_from_dirs(&documents_dir, &public_documents_dir);
         let config_path = documents.saved_games.join("config.ini");
-        let config_read = fs::read(&config_path);
+        let config_read = match fs::read(&config_path) {
+            Ok(bytes) => Ok(bytes),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                match rea_launcher_win32::known_folder::legacy_documents() {
+                    Some(legacy) if legacy != documents_dir => {
+                        let legacy_cfg = legacy
+                            .join("SEGA Rally")
+                            .join("Saved Games")
+                            .join("config.ini");
+                        fs::read(&legacy_cfg).or(Err(err))
+                    }
+                    _ => Err(err),
+                }
+            }
+            Err(err) => Err(err),
+        };
         let screen = screen::screen_size();
         let wine = wine::is_wine();
         let env = Env {

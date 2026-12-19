@@ -65,6 +65,18 @@ pub static MAIN_NODVD_BUILD: Edition = Edition {
     pacer_applied: false,
 };
 
+/// Unpatched retail DVD `SEGA Rally.exe` (v1.0, reported in issue #11).
+pub const MAIN_RETAIL_V1: [u8; 32] = [
+    0x1f, 0xbf, 0xd4, 0xc8, 0x1d, 0x86, 0x0d, 0x01, 0x4d, 0xc3, 0x78, 0x49, 0x92, 0x1e, 0x69, 0x9b,
+    0x0e, 0x2d, 0xad, 0x4a, 0x79, 0x43, 0xf9, 0x2b, 0x41, 0x14, 0xa3, 0x7a, 0x9d, 0x52, 0xe2, 0x58,
+];
+
+/// Unpatched retail DVD `SEGA Rally_SSE1.exe` (v1.0, 3,671,296 bytes, issue #11).
+pub const SSE1_RETAIL_V1: [u8; 32] = [
+    0x53, 0x99, 0x62, 0x15, 0x64, 0xf2, 0xfa, 0x08, 0xc0, 0x35, 0x10, 0x8e, 0xd2, 0x4f, 0x55, 0x2d,
+    0xb5, 0x50, 0x9e, 0x99, 0x69, 0x16, 0x4a, 0x20, 0xed, 0x5b, 0xc7, 0x6a, 0x5c, 0x8f, 0x27, 0x61,
+];
+
 /// Every known build by SHA-256 (references to the statics above).
 pub static EDITIONS: [Known<&Edition>; 3] = [
     Known {
@@ -146,6 +158,12 @@ impl GameEditions {
         (!notes.is_empty()).then(|| notes.join("\n"))
     }
 
+    /// True when either executable matches the unpatched retail v1.0 DVD.
+    pub fn is_unpatched_retail_v1(&self) -> bool {
+        matches!(self.main, Some(Err(d)) if d == MAIN_RETAIL_V1)
+            || matches!(self.sse1, Some(Err(d)) if d == SSE1_RETAIL_V1)
+    }
+
     /// Why this folder cannot be played, for the window and the error
     /// dialog: what is supported, each unknown executable's SHA-256, and
     /// where to report it.
@@ -154,6 +172,13 @@ impl GameEditions {
             Some(note) => format!("\n\n{note}"),
             None => format!("\n\nNeither {MAIN_EXE} nor {SSE1_EXE} is in this folder."),
         };
+        if self.is_unpatched_retail_v1() {
+            return format!(
+                "This folder holds the unpatched retail DVD release (v1.0) of Sega Rally Revo. \
+                 Install Sega's official v4.06 update patch so {SSE1_EXE} reaches v4.0.6.0, then \
+                 point the launcher at the patched folder.{found}"
+            );
+        }
         format!(
             "This launcher supports the Sega Rally Revo PC v4.0.6.0 build (the clean \
              {SSE1_EXE} or the NoDVD {MAIN_EXE} of the full rip).{found}\n\n\
@@ -205,6 +230,18 @@ mod tests {
         let empty = GameEditions::from_bytes(None, None);
         assert!(empty.refusal().contains("Neither"));
         assert_eq!(empty.unknown_note(), None);
+
+        let retail_v1 = GameEditions {
+            main: Some(Err(MAIN_RETAIL_V1)),
+            sse1: Some(Err(SSE1_RETAIL_V1)),
+        };
+        assert!(retail_v1.is_unpatched_retail_v1());
+        assert!(
+            retail_v1
+                .refusal()
+                .contains("unpatched retail DVD release (v1.0)")
+        );
+        assert!(retail_v1.refusal().contains("v4.06"));
     }
 
     #[test]

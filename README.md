@@ -54,8 +54,9 @@ The launcher checks the exact game files before it changes anything. A
 version it doesn't know is refused with a code (its SHA-256) and a link to
 report it on the
 [unknown-edition form](https://github.com/akitaonrails/rea-sega-rally-revo/issues/new?template=unknown-edition.yml).
-Report the code, never the game files. The retail DVD's own
-`SEGA Rally.exe` isn't known yet.
+Report the code, never the game files. If your folder holds the unpatched
+retail v1.0 DVD (`SEGA Rally_SSE1.exe` 3,671,296 bytes), install Sega's
+official v4.06 update patch first so it reaches v4.0.6.0.
 
 <details>
 <summary>The supported files, to check by hand</summary>
@@ -206,11 +207,12 @@ bind in the game:
 | --- | --- | --- | --- |
 | Steer | the wheel | the wheel | the wheel |
 | Accelerate, brake | the pedals | the pedals | the pedals |
-| Shift up, shift down | the paddles (buttons 5, 6) | buttons 1, 2 (the paddles) | buttons 1, 2 |
-| Handbrake | button 1 | button 4 | button 3 |
-| Change camera | button 4 | button 3 | button 4 |
-| Look back | button 3 | button 5 | button 5 |
-| Driver names | button 2 | button 9 | button 7 |
+| Shift up, shift down (and menu tabs) | the paddles (buttons 5, 6) | buttons 1, 2 (the paddles) | buttons 1, 2 |
+| Handbrake (and menu confirm) | button 1 (Cross / A) | button 4 | button 3 |
+| Change camera | button 4 (Triangle / Y) | button 3 | button 4 |
+| Look back | button 3 (Square / X) | button 5 | button 5 |
+| Driver names (and menu back) | button 2 (Circle / B) | button 9 | button 7 |
+| Menu move | the wheel's D-pad (or left/right steering) | the wheel's D-pad | the wheel's D-pad |
 | Pause | button 10 | button 10 | button 8 |
 
 Buttons are counted from 1, as Windows' Game Controllers panel counts
@@ -240,13 +242,23 @@ Limits: with Auto the wheel must be plugged in when you press Play; one
 wheel, for player 1; changes you make to the controls in the game's own
 menus last until the next start with the wheel.
 
-**Not tried on a real wheel yet.** The launcher's writing of the game's
-controls and the game reading them were checked with the real game and no
-wheel (see [docs/RUNTIME_NOTES.md](docs/RUNTIME_NOTES.md)). If your wheel
-misbehaves, set `wheel_log = on` in `launcher.cfg`, play once, and
-[open an issue](https://github.com/akitaonrails/rea-sega-rally-revo/issues/new?template=bug-report.yml)
-with your wheel and pedals' models, `launcher.log` and `rea_wheel.log`
+Not tried on a physical wheel yet; reports are welcome on the
+[bug-report form](https://github.com/akitaonrails/rea-sega-rally-revo/issues/new?template=bug-report.yml)
+with `wheel_log = on` in `launcher.cfg`, `launcher.log`, and `rea_wheel.log`
 from the launcher's copy of the game.
+
+## LAN multiplayer
+
+Sega Rally Revo includes a built-in **Multiplayer -> LAN** mode on PC (only
+the Internet **Online** lobby used GameSpy). Two or more PCs on the same
+local network (or a virtual LAN such as Tailscale, ZeroTier, or Radmin VPN
+that forwards UDP broadcast) can play together without extra patches:
+
+1. Start the game on each PC and choose **Multiplayer -> LAN** (`Create LAN
+   Game` on the host, `Join` on the others).
+2. Allow `SEGA Rally_SSE1.exe` (in `%LOCALAPPDATA%\SRRLauncher\SegaRally`)
+   through Windows Firewall on **UDP port 50000** (LAN lobby broadcast
+   discovery) and **UDP port 3074** (race session traffic).
 
 ## Keyboard
 

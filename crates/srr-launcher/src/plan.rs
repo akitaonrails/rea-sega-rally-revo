@@ -166,6 +166,11 @@ pub fn plan(settings: &Settings, editions: &GameEditions, env: &Env) -> Plan {
         {
             sets.push(set);
         }
+        if name == launch
+            && let Some(set) = patches::wheel_set(edition.sha256)
+        {
+            sets.push(set);
+        }
         if steady_exposure && name == launch {
             match patches::steady_exposure_set(edition.sha256) {
                 Some(set) => sets.push(set),
@@ -398,7 +403,7 @@ mod tests {
         let plan = plan(&file("stutter_fix = on\n"), &RIP, &linux());
         assert_eq!(plan.launch, SSE1_EXE);
         // The stutter fix brings the simulation thread's 1 ms timer.
-        assert_eq!(sets(&plan, SSE1_EXE), ["pacer", "timer", "video"]);
+        assert_eq!(sets(&plan, SSE1_EXE), ["pacer", "timer", "video", "wheel"]);
         assert_eq!(sets(&plan, MAIN_EXE), Vec::<&str>::new());
         assert!(plan.notes.is_empty());
     }
@@ -420,7 +425,7 @@ mod tests {
         };
         let plan = plan(&file("stutter_fix = off\n"), &sse1_only, &windows());
         assert_eq!(plan.launch, SSE1_EXE);
-        assert_eq!(sets(&plan, SSE1_EXE), ["video"]);
+        assert_eq!(sets(&plan, SSE1_EXE), ["video", "wheel"]);
         // Not launched: left alone.
         let plan = super::plan(&file("stutter_fix = off\n"), &RIP, &windows());
         assert_eq!(sets(&plan, SSE1_EXE), Vec::<&str>::new());
@@ -460,7 +465,7 @@ mod tests {
         assert_eq!(plan.aspect, Aspect::Ultra21);
         assert_eq!(
             sets(&plan, SSE1_EXE),
-            ["pacer", "timer", "video", "aspect 21:9"]
+            ["pacer", "timer", "video", "wheel", "aspect 21:9"]
         );
         assert_eq!(sets(&plan, MAIN_EXE), ["aspect 21:9"]);
         assert_eq!(plan.command[1], "/desktop=SegaRally,3440x1440");
@@ -870,7 +875,7 @@ mod tests {
         assert_eq!(plan.resolution, (1280, 720));
         assert_eq!(
             sets(&plan, SSE1_EXE),
-            ["pacer", "timer", "video", "borderless"]
+            ["pacer", "timer", "video", "wheel", "borderless"]
         );
         // Native Windows: no mode needed, so no warning about one.
         let mut env = windows();
@@ -887,13 +892,16 @@ mod tests {
         // Fullscreen (the default) keeps the desktop at the game's size.
         let plan = super::plan(&file("resolution = 1280x720\n"), &RIP, &linux());
         assert_eq!(plan.command[1], "/desktop=SegaRally,1280x720");
-        assert_eq!(sets(&plan, SSE1_EXE), ["pacer", "timer", "video"]);
+        assert_eq!(sets(&plan, SSE1_EXE), ["pacer", "timer", "video", "wheel"]);
     }
 
     #[test]
     fn keys_patch_both_builds_and_only_when_moved() {
         let plan = plan(&file("keys = brake=down\n"), &RIP, &linux());
-        assert_eq!(sets(&plan, SSE1_EXE), ["pacer", "timer", "video", "keys"]);
+        assert_eq!(
+            sets(&plan, SSE1_EXE),
+            ["pacer", "timer", "video", "wheel", "keys"]
+        );
         assert_eq!(sets(&plan, MAIN_EXE), ["keys"]);
         assert_eq!(plan.key_table.unwrap()[0x2C], 0xD0);
         // The manual's keys said out loud: no patch.
@@ -932,7 +940,7 @@ mod tests {
         assert_eq!(plan.launch, SSE1_EXE);
         assert_eq!(
             sets(&plan, SSE1_EXE),
-            ["pacer", "timer", "video", "steady exposure"]
+            ["pacer", "timer", "video", "wheel", "steady exposure"]
         );
         assert_eq!(sets(&plan, MAIN_EXE), Vec::<&str>::new());
         assert!(plan.notes.is_empty());
@@ -948,7 +956,7 @@ mod tests {
             &windows(),
         );
         assert_eq!(plan.launch, SSE1_EXE);
-        assert_eq!(sets(&plan, SSE1_EXE), ["video", "steady exposure"]);
+        assert_eq!(sets(&plan, SSE1_EXE), ["video", "wheel", "steady exposure"]);
 
         // Two-exe folder with stutter_fix = off launches NoDVD SEGA Rally.exe.
         let plan = super::plan(

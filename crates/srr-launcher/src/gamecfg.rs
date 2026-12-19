@@ -568,20 +568,21 @@ pub struct DocumentsPaths {
     pub ghosts: std::path::PathBuf,
 }
 
-pub fn documents_paths(profile: &std::path::Path, public: &std::path::Path) -> DocumentsPaths {
-    let saved_games = profile
-        .join("Documents")
-        .join("SEGA Rally")
-        .join("Saved Games");
-    let shared = public
-        .join("Documents")
-        .join("SEGA Rally")
-        .join("Shared Data");
+pub fn documents_paths_from_dirs(
+    documents_dir: &std::path::Path,
+    public_documents_dir: &std::path::Path,
+) -> DocumentsPaths {
+    let saved_games = documents_dir.join("SEGA Rally").join("Saved Games");
+    let shared = public_documents_dir.join("SEGA Rally").join("Shared Data");
     DocumentsPaths {
         rank_table: shared.join("Rank Table"),
         ghosts: shared.join("Ghosts"),
         saved_games,
     }
+}
+
+pub fn documents_paths(profile: &std::path::Path, public: &std::path::Path) -> DocumentsPaths {
+    documents_paths_from_dirs(&profile.join("Documents"), &public.join("Documents"))
 }
 
 /// Create the Documents folders the game writes into. Never writes a save
@@ -1134,6 +1135,14 @@ mod tests {
             .join("Shared Data");
         assert_eq!(paths.rank_table, shared.join("Rank Table"));
         assert_eq!(paths.ghosts, shared.join("Ghosts"));
+
+        let onedrive = std::path::Path::new(r"C:\Users\akita\OneDrive\Documents");
+        let redirected = documents_paths_from_dirs(onedrive, &public.join("Documents"));
+        assert_eq!(
+            redirected.saved_games,
+            onedrive.join("SEGA Rally").join("Saved Games")
+        );
+        assert_eq!(redirected.rank_table, shared.join("Rank Table"));
     }
 
     /// A config.ini as the game writes it: CRLF, its own sections and

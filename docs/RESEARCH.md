@@ -629,7 +629,54 @@ the launcher writes feedback off, the game's own switch.
 Headless check (2026-12-14, `docs/RUNTIME_NOTES.md`): the game, given the
 launcher's `config.ini`, reads `[GameController] Mapping` and gets the
 launcher's 100-character value; it creates and acquires "rea wheel".
-Not verified with a real wheel, and the bindings in a race not driven.
+
+**Follow-up disassembly and fixes (issues #11, #13, #14, 2026-12-19):**
+
+- **Windows 11 OneDrive Known Folder Move (`#14`)**: Sega Rally Revo and
+  `SEGARallyLauncher.exe` resolve `Documents` through the Windows Shell
+  (`SHGetFolderPathW(CSIDL_PERSONAL)` / `FOLDERID_Documents`), which under
+  OneDrive Known Folder Move points to `%USERPROFILE%\OneDrive\Documents`
+  rather than `%USERPROFILE%\Documents`. Writing `config.ini` under
+  `%USERPROFILE%\Documents` left the game reading a stale or missing
+  `OneDrive\Documents\SEGA Rally\Saved Games\config.ini`. And at the title
+  screen (`0x0066EB44`), pressing Enter on the keyboard while *any*
+  DirectInput device (`[eax+0xD] == 0`) was connected unconditionally
+  promoted that device and called `0x0066E250(eax)`, which returned `-1` on a
+  GUID mismatch and crashed at `0x0066EC20`. Fixed in SDK v0.16.0
+  (`rea_launcher_win32::known_folder::{documents, public_documents}`) and
+  `patches::WHEEL` (`0x0066EB44 -> 0x00685420`).
+- **Hidden save-profile FFB mute (`#11`, `0x005CF1B0`)**: a G29 player
+  reported zero force feedback across every strength setting (`0%..100%`).
+  Disassembling the race FFB loop (`0x005CF170..0x005CF55E`) revealed
+  `mov eax, [edx*4 + 0xB41B78]`, a per-player save-profile value (`0 -> 1.0f`,
+  `1 -> 0.6f`, `2 -> 0.0f` via `xorps xmm0, xmm0` at `0x005CF1C2`). Because
+  Sega stripped the console `Options -> Controller` screen from the PC UI,
+  there is no in-game menu to change `0xB41B78` once it holds `2`. `patches::WHEEL`
+  patches `0x005CF1BA` (`2B C5 74 13` -> `EB 15 90 90`) so `1.0f` is always
+  loaded whenever `config.ini` enables force feedback (`ds:0x785B0C == 1`).
+- **Wheel menu D-pad and selection buttons (`#11`, `0x0066DF20..0x0066E087`)**:
+  `0x0066DF20` builds the 89-action DirectInput table at `0x007249A8` before
+  copying it to `[edx+0xC]` (`0x0066E070`). Menu Confirm (`0x006567CC`) reads
+  only slot 52 (`0x00724A78`), which `0x0066DFB5` bound to `Accelerate` (`Y+`),
+  Menu Back (slot 60, `0x00724A98`) was bound to `Brake` (`Y-`), and Menu
+  Up/Down (`0x00724A5C`/`0x00724A64`) remained `0x3E7` (unbound), while
+  in-race throttle and brake read slots `25/29` and `27/31`. `patches::WHEEL`
+  hooks `0x0066E070 -> 0x00685440` to bind Menu Up/Down/Left/Right to
+  DirectInput POV `14..17`, Menu Confirm to `Handbrake` (`ds:0x785B12`,
+  Cross / A), Menu Back to `ToggleDriverName` (`ds:0x785B1C`, Circle / B),
+  Menu X/Y to `LookBack`/`CameraChange`, and Tab Left/Right to
+  `GearDownshift`/`GearUpshift`.
+- **Unpatched retail v1.0 DVD hashes (`#11`)**: the unpatched retail DVD ships
+  `SEGA Rally.exe` (`1fbfd4c81d860d014dc37849921e699b0e2dad4a7943f92b4114a37a9d52e258`)
+  and `SEGA Rally_SSE1.exe` (`5399621564f2fa08c035108ed24f552db5509e9969164a20ed5bc76a5c8f2761`,
+  3,671,296 bytes). `edition::GameEditions::refusal` now identifies both and
+  tells the player to install Sega's official v4.06 patch.
+- **LAN multiplayer (`#13`)**: `SEGA Rally_SSE1.exe` includes built-in
+  Winsock2 LAN multiplayer (`Multiplayer -> LAN`, strings at `0x006CC47C..`,
+  `0x006EA488`: `"Create LAN Game"`, `"Searching for LAN games"`). Lobby
+  discovery broadcasts on UDP port `50000` (`255.255.255.255:50000` at
+  `0x0067CF16`, bound at `0x0067E44E`), and session traffic uses UDP port
+  `3074` (`0x0067B6BD`). GameSpy was used only for the `Online` menu.
 
 ## Community fixes: licence and maintenance
 
