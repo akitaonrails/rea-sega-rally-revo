@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.8.1 - 2026-12-19
+
 ### Added
 
 - **Retail v1.0 DVD detection**: when pointed at an unpatched retail DVD
