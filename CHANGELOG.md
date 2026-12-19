@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+### Fixed
+
+- **In-race steering-wheel force feedback (`rea_dinput.dll` + `patches::WHEEL`)**:
+  fixed three stacked bugs that left wheels such as the Logitech G29 stuck on
+  their weak desktop centring spring with no race forces even though the
+  launcher's Wheel tab FFB tester worked:
+  1. `SEGA Rally_SSE1.exe` probes `IDirectInputDevice8A::SetCooperativeLevel`
+     with a null `HWND` and `DISCL_EXCLUSIVE | DISCL_BACKGROUND` inside a C++
+     static initializer (`0x005774D6`) before `WinMain` creates the game
+     window. `rea_dinput.dll` (`rea-launcher-sdk` `v0.17.1`) now returns
+     `E_HANDLE` (`0x80070006`) for null or invalid exclusive/foreground window
+     handles, matching native DirectInput 8 so the game releases the early
+     probe and re-opens the wheel with its real window handle in exclusive
+     force-feedback mode (`DIPROP_AUTOCENTER = 0`).
+  2. The game creates its `ConstantForce` (`0x0066E83F`) and `Sine`
+     (`0x0066E779`) effects with `DIEFFECT.dwDuration = 0` before calling
+     `Start(INFINITE, 0)` and updating them each frame with
+     `DIEP_TYPESPECIFICPARAMS | DIEP_DIRECTION`. `rea_dinput.dll` (`v0.17.1`)
+     now maps zero-duration effects to `INFINITE` on the physical wheel and
+     omits `DIEP_ENVELOPE` on envelope-less direction updates so drivers such
+     as Logitech G HUB keep both effects active throughout the race.
+  3. `patches::WHEEL` now scales the periodic `Sine` road and gravel vibration
+     period (`30..160` ms) by `1000` into DirectInput microseconds
+     (`30,000..160,000` µs, `6.25..33.3` Hz) at `0x00579A73`, `0x00579759`, and
+     `0x00579429` instead of passing `30..160` µs
+     ([#11](https://github.com/akitaonrails/rea-sega-rally-revo/issues/11)).
+
+### Changed
+
+- Updated `rea-launcher-sdk` to `v0.17.1`.
+
 ## v0.8.1 - 2026-12-19
 
 ### Added

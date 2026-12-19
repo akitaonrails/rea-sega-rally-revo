@@ -17,7 +17,7 @@ this repository's updates noted.
 | R2 | ultra-wide aspect-table offsets for the clean `SEGA Rally_SSE1.exe` v4.0.6.0 | PCGW Ultra-widescreen | needs verification (no 21:9 screen tested) |
 | R3 | Sega Rally Revo under Wine: saved-game layout, Wine desktop on multi-monitor hosts, slow logo videos, DXVK on hybrid GPUs | PCGW Linux note | **ready**, with the update below |
 | R4 | disable automatic 3D scene dimming (histogram auto-exposure) in clean `SEGA Rally_SSE1.exe` v4.0.6.0 | PCGW *Sega Rally Revo*, Video | **ready** (verified headless in game, 2026-12-11); not posted |
-| R5 | unmute DirectInput wheel force feedback, populate wheel D-pad/face menu buttons, and fix Press Any Button crash with unconfigured DirectInput devices in clean `SEGA Rally_SSE1.exe` v4.0.6.0 | PCGW *Sega Rally Revo*, Input | draft, pending real-wheel confirmation (issue #11) |
+| R5 | unmute DirectInput wheel force feedback, convert `Sine` rumble periods from ms to µs, populate wheel D-pad/face menu buttons, and fix Press Any Button crash with unconfigured DirectInput devices in clean `SEGA Rally_SSE1.exe` v4.0.6.0 | PCGW *Sega Rally Revo*, Input | draft, pending real-wheel confirmation (issue #11) |
 | U1 | ask stuken to add a licence to SegaRallyRevoStutterFix | upstream issue | draft, owner to decide |
 
 ## Ready drafts
@@ -118,11 +118,12 @@ never posted); `patch::describe` prints them.
 
 ### R5: Sega Rally Revo: DirectInput wheel force feedback, menu controls, and title-screen crash fix
 
-Page: <https://www.pcgamingwiki.com/wiki/Sega_Rally_Revo>, Input section. In the clean `SEGA Rally_SSE1.exe` v4.0.6.0 (`22655a54bad6932239ade58325703bd4b5a2020376737748026443fa5aadf76e`), three DirectInput engine defects affect wheels and controllers:
+Page: <https://www.pcgamingwiki.com/wiki/Sega_Rally_Revo>, Input section. In the clean `SEGA Rally_SSE1.exe` v4.0.6.0 (`22655a54bad6932239ade58325703bd4b5a2020376737748026443fa5aadf76e`), four DirectInput engine defects affect wheels and controllers:
 
 1. **Hidden profile FFB multiplier (`0x005CF1B0`)**: the race force-feedback loop (`0x005CF170..0x005CF55E`) scales both Sine (`0x005CF2EB`) and ConstantForce (`0x005CF4F7`) magnitudes by `ds:0xB41B78[player]` (`0 -> 1.0f`, `1 -> 0.6f`, `2 -> 0.0f`). Because Sega removed the console `Options -> Controller` page from the PC port, a save profile holding `2` silently mutes wheel force feedback to `0.0f` even when `config.ini` enables feedback. Replacing `2B C5 74 13` at file offset **1CF1BA** (`VA 0x005CF1BA`) with `EB 15 90 90` loads `1.0f` whenever `config.ini` has force feedback enabled.
 2. **Press Any Button crash on unconfigured DirectInput device (`0x0066EB44`)**: pressing a keyboard key at the title screen while any DirectInput controller whose GUID does not match `config.ini`'s `[GameController] Mapping` is connected causes `0x0066E250` to return `-1`, crashing at `0x0066EC20`. `patches::WHEEL` hooks `0x0066EB44` into `.text` cave `0x00685420` so a `-1` result leaves the pressed keyboard slot active.
 3. **Wheel menu navigation and selection (`0x0066E070`)**: `0x0066DF20` leaves Menu Up/Down (`0x00724A5C`/`0x00724A64`) unbound (`0x3E7`) and puts Menu Confirm (`0x00724A78`, slot 52) and Menu Back (`0x00724A98`, slot 60) on the throttle/brake half-axes instead of face buttons. `patches::WHEEL` hooks `0x0066E070` into `0x00685440` to bind Menu Up/Down/Left/Right to DirectInput POV `14..17`, Menu Confirm to `Handbrake` (`ds:0x785B12`), Menu Back to `ToggleDriverName` (`ds:0x785B1C`), Menu X/Y to `LookBack`/`CameraChange`, and Tab Left/Right to `GearDownshift`/`GearUpshift`.
+4. **Periodic `Sine` vibration period in milliseconds instead of microseconds (`0x00579A73`, `0x00579759`, `0x00579429`)**: the road and gravel rumble effects pass periods `30..160` in milliseconds, and `CreateEffect` (`0x179A73`) plus both `SetParameters` paths (`0x179759`, `0x179429`) copy `[reg+0x38]` directly into `DIPERIODIC.dwPeriod` without multiplying by `1000` (`DI_MILLISECONDS`), producing `30..160` microsecond periods (6.25 to 33.3 kHz). `patches::WHEEL` calls helpers at `0x006854DD` and `0x006854E9` (`imul eax, [reg+0x38], 1000`) so the wheel receives `30,000..160,000` microseconds (6.25 to 33.3 Hz). (Note: the game also creates `ConstantForce` and `Sine` with `DIEFFECT.dwDuration = 0`, which `rea_dinput.dll` `v0.17.1` maps to `INFINITE`.)
 
 Needed before posting to PCGamingWiki: confirmation on a physical DirectInput wheel (issue #11).
 

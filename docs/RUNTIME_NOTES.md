@@ -843,3 +843,34 @@ Not verified: a real wheel (a G29 or any other), the bindings in a race
 the wheel (it makes them in a race), native Windows, and Auto mode with a
 wheel attached (the layer's test-only `fake = wheel` was not used:
 `--wheel on` covered the game's side).
+
+## 2026-12-19 - In-race DirectInput wheel force feedback (`rea-launcher-sdk` v0.17.1 + `patches::WHEEL`, issue #11)
+
+- Reporter `@Dumpster73` confirmed on Windows with a Logitech G29 that `v0.8.1`
+  made the menus fully controllable from the wheel's buttons and D-pad, and
+  that the launcher's Wheel tab FFB tester spun the G29 left and right, while
+  in-race force feedback remained absent (only the G29's weak desktop centring
+  spring was felt).
+- Verified the three stacked causes by disassembling `SEGA Rally_SSE1.exe`
+  (`22655a54bad6932239ade58325703bd4b5a2020376737748026443fa5aadf76e`,
+  read-only) and reproducing the game's exact startup and effect sequence in
+  `rea-launcher-sdk`'s headless Wine harness
+  (`a_null_window_exclusive_probe_fails_so_the_real_window_gets_ffb`):
+  1. Early `_initterm` probe (`0x005774D6 -> 0x00579E5A`) called
+     `SetCooperativeLevel(NULL, DISCL_EXCLUSIVE | DISCL_BACKGROUND)` before
+     `WinMain` created `"SegaClass"`; `rea_dinput.dll` `v0.17.1` now returns
+     `E_HANDLE` (`0x80070006`) so the game releases the early probe and
+     re-opens the wheel on `"SegaClass"` in exclusive FFB mode (`DIPROP_AUTOCENTER = 0`).
+  2. Zero `DIEFFECT.dwDuration` (`0x0066E779`, `0x0066E83F`) is now sent to the
+     physical wheel as `INFINITE` (`0xFFFFFFFF`), and per-frame
+     `DIEP_TYPESPECIFICPARAMS | DIEP_DIRECTION` (`0x140`) updates on
+     envelope-less effects pass `DIEP_TYPESPECIFICPARAMS` (`0x100`) cleanly.
+  3. `patches::WHEEL` hooks `0x00579A73`, `0x00579759`, and `0x00579429` into
+     `0x006854DD`/`0x006854E9` (`WHEEL_CAVE_LEN = 213`) to scale periodic
+     `Sine` road/gravel rumble periods (`30..160` ms) by `1000` into
+     microseconds (`30,000..160,000` µs).
+- Verified `SRR_GAME_DIR=… cargo test --workspace --locked -- --ignored`
+  (`patches::tests::real_game`, `hook_real_game`, `pacer_real_game`), headless
+  i686 Wine tests (`sdk/scripts/wine-test --locked --workspace`), DLL build
+  (`--profile dll`) and `check-imports.sh`. Pending: `@Dumpster73`'s physical
+  G29 race test on `v0.8.2`.

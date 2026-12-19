@@ -677,6 +677,65 @@ launcher's 100-character value; it creates and acquires "rea wheel".
   discovery broadcasts on UDP port `50000` (`255.255.255.255:50000` at
   `0x0067CF16`, bound at `0x0067E44E`), and session traffic uses UDP port
   `3074` (`0x0067B6BD`). GameSpy was used only for the `Online` menu.
+- **Why in-race G29 force feedback stayed absent in v0.8.1 while the launcher's
+  Wheel tab FFB tester worked (`#11`, 2026-12-19 follow-up)**: after confirming
+  v0.8.1's wheel menu navigation worked on a Logitech G29, the reporter noted
+  that in-game force feedback was still completely absent (only the G29's weak
+  desktop centring spring was felt) even though the launcher's Wheel tab FFB
+  tester drove the wheel left and right cleanly. Tracing the full startup and
+  race FFB paths in `SEGA Rally_SSE1.exe` against `rea_dinput.dll` uncovered
+  three stacked bugs:
+  1. **C++ `_initterm` `SetCooperativeLevel(NULL, DISCL_EXCLUSIVE | DISCL_BACKGROUND)`
+     probe before `WinMain` (`0x005774D6` -> `0x0058B510` -> `0x00579E5A`)**:
+     before `WinMain` creates the `"SegaClass"` window (`0x005586C8`, stored in
+     `ds:0x009508FC` at `0x00596FD2`), MSVC's static initializer table constructs
+     the DirectInput manager (`0x0057A240`, calling `DirectInput8Create`) and
+     then the XInput manager (`0x00577490`), which calls `0x0058B510()` while
+     `ds:0x009508FC` is still `0x00000000` (`NULL`). Unlike the keyboard
+     (`0x005783D0`) and mouse (`0x0058A8C0`) managers, the DirectInput
+     controller manager (`0x00579CD0`) does not check `ds:0x009508FC == 0`;
+     instead, at `0x00579E5A` it calls
+     `SetCooperativeLevel(NULL, DISCL_EXCLUSIVE | DISCL_BACKGROUND)` (`9`). On
+     native `dinput8.dll`, `SetCooperativeLevel` with `NULL` and
+     `DISCL_EXCLUSIVE` returns `E_HANDLE` (`0x80070006 < 0`), so `0x00579E65`
+     (`jl 0x00579DCD`) releases the early probe device and `0x00596A00` re-opens
+     the wheel once `"SegaClass"` exists. In `rea-launcher-sdk` <= `v0.17.0`,
+     `rea_dinput.dll` returned `DI_OK` (`0`) for `window == NULL`, downgraded
+     the physical G29 to shared mode (`wants_exclusive = false`), and kept the
+     virtual device open in `[0x009E6EA8 + 0x88CC]` so every later
+     `EnumDevices` pass saw `"rea wheel"`'s GUID already open (`0x0057A1B9`) and
+     skipped it. As a result, `DIPROP_AUTOCENTER = 0` and every `CreateEffect`
+     call were skipped for the whole session, leaving G29's weak desktop spring
+     on. Fixed in `rea-launcher-sdk` `v0.17.1`.
+  2. **Zero `DIEFFECT.dwDuration` (`0x0066E779` `GUID_Sine`, `0x0066E83F`
+     `GUID_ConstantForce`)**: the game zeroes `[effect+0x04]` (`dwDuration = 0`
+     microseconds instead of `INFINITE = 0xFFFFFFFF`), calls `Download()` and
+     `Start(INFINITE, 0)` (`0x00579BE4`) once, and updates magnitudes every
+     frame with `SetParameters(..., DIEP_TYPESPECIFICPARAMS | DIEP_DIRECTION)`
+     (`0x140`, no `DIEP_START`), whereas the launcher's working FFB tester uses
+     `dwDuration = INFINITE` and `DIEP_TYPESPECIFICPARAMS` (`0x100`). Fixed in
+     `rea-launcher-sdk` `v0.17.1` (`Effect::for_wheel` maps `duration == 0` to
+     `INFINITE` on the physical wheel, and `real_flags` omits `DIEP_ENVELOPE`
+     when no envelope is present).
+  3. **Periodic `Sine` vibration period in milliseconds instead of microseconds
+     (`0x00579A73`, `0x00579759`, `0x00579429`)**: every caller of the periodic
+     `Sine` road/gravel effect (`0x0066E790`: `100`, `0x005CF0C6`: `100`, and
+     the 10-entry surface table at `0x005CF213..0x005CF272`: `60, 100, 80, 120,
+     70, 90, 50, 160, 30, 90`) specifies the period in milliseconds (`30..160`
+     ms, 6.25 to 33.3 Hz), and all three `DIPERIODIC` builders copy `[reg+0x38]`
+     directly into `DIPERIODIC.dwPeriod` without multiplying by `1000`
+     (`DI_MILLISECONDS`), sending `30..160` microseconds (6.25 to 33.3 kHz).
+     `patches::WHEEL` hooks `0x00579A73`, `0x00579759`, and `0x00579429` to two
+     12-byte helpers at `0x006854DD` and `0x006854E9` that multiply the period
+     by `1000`.
+- **Gearbox inputs and H-pattern shifters (`#11`, `0x00481BF0..0x00481CCF`,
+  `VehicleGears.cpp` at `0x00454508`)**: inspecting all five 89-slot input
+  binding tables (`0x007249A8..0x00724F50`) and the vehicle action registration
+  at `0x00481BF0` confirmed that *Sega Rally Revo*'s engine only defines two
+  gear-change actions: slot `40` (`0x28`, `GearUpshift`, vtable `0x0068F548`)
+  and slot `41` (`0x29`, `GearDownshift`, vtable `0x0068F568`). Unlike the
+  arcade *Sega Rally 3*, there are no discrete 1st through 6th or Reverse
+  input actions in the PC game's gearbox code.
 
 ## Community fixes: licence and maintenance
 

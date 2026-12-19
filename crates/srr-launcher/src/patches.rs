@@ -647,7 +647,7 @@ pub fn steady_exposure_set(build: [u8; 32]) -> Option<&'static PatchSet> {
     (build == SSE1_CLEAN).then_some(&STEADY_EXPOSURE)
 }
 
-/// Three wheel and DirectInput controller fixes in the clean SSE1 build
+/// Four wheel and DirectInput controller fixes in the clean SSE1 build
 /// (issues #11 and #14):
 ///
 /// 1. **Race force-feedback profile scale (`0x005CF1BA`)**: the race FFB loop
@@ -681,6 +681,18 @@ pub fn steady_exposure_set(build: [u8; 32]) -> Option<&'static PatchSet> {
 ///    `face.a` / Cross), Menu Back to `ToggleDriverName` (`ds:0x785B1C`,
 ///    `face.b` / Circle), Menu X/Y to `LookBack`/`CameraChange`, and Tab
 ///    Left/Right to `GearDownshift`/`GearUpshift` (issue #11).
+/// 4. **Periodic `Sine` vibration period in microseconds (`0x00579A73`,
+///    `0x00579759`, `0x00579429`)**: every caller of the periodic `Sine`
+///    road/gravel rumble effect (`0x0066E790`: `100`, `0x005CF0C6`: `100`, and
+///    the 10-entry surface table at `0x005CF213..0x005CF272`: `30..160`)
+///    stores the period in milliseconds (`+0x38`), and `CreateEffect`
+///    (`0x00579A73`) plus both `SetParameters` paths (`0x00579759`,
+///    `0x00579429`) copy `[reg+0x38]` straight into `DIPERIODIC.dwPeriod`
+///    without multiplying by `1000` (`DI_MILLISECONDS`), yielding `30..160`
+///    microseconds (6.25 to 33.3 kHz, faster than 1 ms USB HID polling). Two
+///    12-byte helpers at `WHEEL_CAVE + 189` and `WHEEL_CAVE + 201` scale
+///    `[ecx+0x38]` / `[esi+0x38]` by `1000` (`30,000..160,000` microseconds,
+///    6.25 to 33.3 Hz) (issue #11).
 const FFB_PROFILE_SCALE: u32 = 0x005C_F1BA;
 /// `sub eax, ebp; je 0x005CF1D1` in the race FFB loop.
 const FFB_PROFILE_ORIGINAL: [u8; 4] = [0x2B, 0xC5, 0x74, 0x13];
@@ -695,10 +707,20 @@ const MENU_ACTION_COPY: u32 = 0x0066_E070;
 /// `mov edx, dword ptr ds:[0x00785B24]` right before `rep movsd` into `[edx+0xC]`.
 const MENU_ACTION_ORIGINAL: [u8; 6] = [0x8B, 0x15, 0x24, 0x5B, 0x78, 0x00];
 
+const SINE_PERIOD_CREATE: u32 = 0x0057_9A73;
+const SINE_PERIOD_UPDATE_A: u32 = 0x0057_9759;
+const SINE_PERIOD_UPDATE_B: u32 = 0x0057_9429;
+/// `mov eax, [ecx+0x38]; fstp dword ptr [esp+0x24]`.
+const SINE_PERIOD_ECX_ORIGINAL: [u8; 7] = [0x8B, 0x41, 0x38, 0xD9, 0x5C, 0x24, 0x24];
+/// `mov eax, [esi+0x38]; fstp dword ptr [esp+0x24]`.
+const SINE_PERIOD_ESI_ORIGINAL: [u8; 7] = [0x8B, 0x46, 0x38, 0xD9, 0x5C, 0x24, 0x24];
+
 /// `.text` slack after `KEYS_SSE1` (`0x0068_5300 + 272 = 0x0068_5410`).
 pub const WHEEL_CAVE: u32 = 0x0068_5420;
-pub const WHEEL_CAVE_LEN: usize = 189;
+pub const WHEEL_CAVE_LEN: usize = 213;
 const WHEEL_MENU_AT: u32 = 32;
+const WHEEL_PERIOD_ECX_AT: u32 = 189;
+const WHEEL_PERIOD_ESI_AT: u32 = 201;
 
 const fn press_any_patched() -> [u8; 8] {
     let j = branch(0xE9, PRESS_ANY_PROMOTE, WHEEL_CAVE);
@@ -708,6 +730,11 @@ const fn press_any_patched() -> [u8; 8] {
 const fn menu_action_patched() -> [u8; 6] {
     let j = branch(0xE9, MENU_ACTION_COPY, WHEEL_CAVE + WHEEL_MENU_AT);
     [j[0], j[1], j[2], j[3], j[4], 0x90]
+}
+
+const fn sine_period_call(site: u32, helper_at: u32) -> [u8; 7] {
+    let c = branch(0xE8, site, WHEEL_CAVE + helper_at);
+    [c[0], c[1], c[2], c[3], c[4], 0x90, 0x90]
 }
 
 const WHEEL_CAVE_BYTES: [u8; WHEEL_CAVE_LEN] = [
@@ -725,6 +752,10 @@ const WHEEL_CAVE_BYTES: [u8; WHEEL_CAVE_LEN] = [
     0x05, 0x14, 0x5B, 0x78, 0x00, 0xA3, 0x84, 0x4A, 0x72, 0x00, 0x0F, 0xB7, 0x05, 0x1A, 0x5B, 0x78,
     0x00, 0xA3, 0x88, 0x4A, 0x72, 0x00, 0x0F, 0xB7, 0x05, 0x18, 0x5B, 0x78, 0x00, 0xA3, 0x8C, 0x4A,
     0x72, 0x00, 0x8B, 0x15, 0x24, 0x5B, 0x78, 0x00, 0xE9, 0x99, 0x8B, 0xFE, 0xFF,
+    // +189: imul eax, [ecx+0x38], 1000; fstp dword ptr [esp+0x28]; ret
+    0x69, 0x41, 0x38, 0xE8, 0x03, 0x00, 0x00, 0xD9, 0x5C, 0x24, 0x28, 0xC3,
+    // +201: imul eax, [esi+0x38], 1000; fstp dword ptr [esp+0x28]; ret
+    0x69, 0x46, 0x38, 0xE8, 0x03, 0x00, 0x00, 0xD9, 0x5C, 0x24, 0x28, 0xC3,
 ];
 
 const ZERO_WHEEL_CAVE: [u8; WHEEL_CAVE_LEN] = [0; WHEEL_CAVE_LEN];
@@ -732,7 +763,7 @@ const ZERO_WHEEL_CAVE: [u8; WHEEL_CAVE_LEN] = [0; WHEEL_CAVE_LEN];
 /// Wheel force-feedback, menu-button, and DirectInput title-screen fixes (clean SSE1).
 pub const WHEEL: PatchSet = PatchSet {
     name: "wheel",
-    summary: "DirectInput wheels get full race force feedback, D-pad and face-button menu controls, and safe Press Any Button fallback",
+    summary: "DirectInput wheels get full race force feedback, microsecond Sine rumble periods, D-pad and face-button menu controls, and safe Press Any Button fallback",
     editions: &[SSE1_CLEAN],
     sites: &[
         PatchSite {
@@ -754,10 +785,28 @@ pub const WHEEL: PatchSet = PatchSet {
             note: "DirectInput mapping table: populate POV D-pad and face-button menu actions before copying to player slot",
         },
         PatchSite {
+            at: At::Va(SINE_PERIOD_CREATE),
+            original: &SINE_PERIOD_ECX_ORIGINAL,
+            patched: &sine_period_call(SINE_PERIOD_CREATE, WHEEL_PERIOD_ECX_AT),
+            note: "CreateEffect periodic Sine: scale [ecx+0x38] period from milliseconds to microseconds (x1000)",
+        },
+        PatchSite {
+            at: At::Va(SINE_PERIOD_UPDATE_A),
+            original: &SINE_PERIOD_ESI_ORIGINAL,
+            patched: &sine_period_call(SINE_PERIOD_UPDATE_A, WHEEL_PERIOD_ESI_AT),
+            note: "SetParameters periodic Sine (path A): scale [esi+0x38] period from milliseconds to microseconds (x1000)",
+        },
+        PatchSite {
+            at: At::Va(SINE_PERIOD_UPDATE_B),
+            original: &SINE_PERIOD_ESI_ORIGINAL,
+            patched: &sine_period_call(SINE_PERIOD_UPDATE_B, WHEEL_PERIOD_ESI_AT),
+            note: "SetParameters periodic Sine (path B): scale [esi+0x38] period from milliseconds to microseconds (x1000)",
+        },
+        PatchSite {
             at: At::Va(WHEEL_CAVE),
             original: &ZERO_WHEEL_CAVE,
             patched: &WHEEL_CAVE_BYTES,
-            note: "wheel cave: Press Any Button -1 guard (+0) and DirectInput menu/POV action setup (+32)",
+            note: "wheel cave: Press Any Button -1 guard (+0), DirectInput menu/POV action setup (+32), and DIPERIODIC.dwPeriod x1000 helpers (+189, +201)",
         },
     ],
     caves: &[PatchCave {
@@ -1177,16 +1226,40 @@ mod tests {
             target(menu.patched, 0x0066_E070),
             WHEEL_CAVE + WHEEL_MENU_AT
         );
+        let period_create = site(0x0057_9A73);
+        assert_eq!(
+            period_create.original,
+            &[0x8B, 0x41, 0x38, 0xD9, 0x5C, 0x24, 0x24]
+        );
+        assert_eq!(period_create.patched[0], 0xE8);
+        assert_eq!(&period_create.patched[5..], &[0x90, 0x90]);
+        assert_eq!(target(period_create.patched, 0x0057_9A73), WHEEL_CAVE + 189);
+        for va in [0x0057_9429, 0x0057_9759] {
+            let period_update = site(va);
+            assert_eq!(
+                period_update.original,
+                &[0x8B, 0x46, 0x38, 0xD9, 0x5C, 0x24, 0x24]
+            );
+            assert_eq!(period_update.patched[0], 0xE8);
+            assert_eq!(&period_update.patched[5..], &[0x90, 0x90]);
+            assert_eq!(target(period_update.patched, va), WHEEL_CAVE + 201);
+        }
         let cave = site(WHEEL_CAVE).patched;
         assert_eq!(cave.len(), WHEEL_CAVE_LEN);
         assert_eq!(target(&cave[2..], WHEEL_CAVE + 2), 0x0066_E250);
         assert_eq!(target(&cave[24..], WHEEL_CAVE + 24), 0x0066_EB55);
+        assert_eq!(target(&cave[184..189], WHEEL_CAVE + 184), 0x0066_E076);
         assert_eq!(
-            target(
-                &cave[WHEEL_CAVE_LEN - 5..],
-                WHEEL_CAVE + WHEEL_CAVE_LEN as u32 - 5
-            ),
-            0x0066_E076
+            &cave[189..201],
+            &[
+                0x69, 0x41, 0x38, 0xE8, 0x03, 0x00, 0x00, 0xD9, 0x5C, 0x24, 0x28, 0xC3
+            ]
+        );
+        assert_eq!(
+            &cave[201..213],
+            &[
+                0x69, 0x46, 0x38, 0xE8, 0x03, 0x00, 0x00, 0xD9, 0x5C, 0x24, 0x28, 0xC3
+            ]
         );
         const {
             assert!(WHEEL_CAVE >= SSE1.key_cave + KEY_CAVE_LEN as u32);
